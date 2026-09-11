@@ -1,109 +1,156 @@
-# WealthOrbit 🌍💰
+# WealthOrbit
 
-**WealthOrbit** is a comprehensive, privacy-first Personal Finance Command Center built with Flutter. It goes beyond simple expense tracking to provide institutional-grade financial analysis, net worth tracking, and automated wealth management tools for global investors.
+A personal finance app for people whose money lives in more than one country — built around a UAE/India life, with accounts in AED and INR, cards on both sides, and investments in Indian brokers and depositories.
 
-## 🚀 Key Features
+It reads your bank and card statements straight from your inbox, turns them into a single ledger, and works out net worth, cash flow, savings rate and emergency-fund runway across currencies.
 
-### 1. 📊 Interactive Dashboard
-- **Net Worth Tracking**: Real-time aggregation of assets and liabilities.
-- **Emergency Fund Status**: Visual progress towards your safety net goal (months of coverage).
-- **Financial Health Score**: AI-driven analysis of your financial stability.
-- **Quick Actions**: One-tap access to assets, goals, and statements.
-
-### 2. 🧮 Advanced Financial Tools
-- **Deep Calculations**: Built-in specialized calculators for XIRR, SIP, IRR, NPV, and EMI.
-- **SIP Planner**: Calculate monthly investments needed to reach specific goals based on expected returns.
-- **Scenario Modeling**: "What-If" analysis to compare Conservative (6%), Moderate (10%), and Aggressive (15%) return outcomes.
-
-### 3. 🏠 Real Estate Manager
-- **Property Portfolio**: Track multiple properties with purchase details and current valuation.
-- **Deal Analyzer**: sophisticated ROI, Cap Rate, and Net Yield calculator for potential investments.
-- **P&L Tracking**: Record rental income and property expenses to monitor Net Operating Income (NOI).
-
-### 4. 📈 Investment Command Center
-- **SIP Management**: Track all Systematic Investment Plans, pause/active status, and historical performance.
-- **Dividend Tracker**: Log dividend payouts with year-wise filtering and DRIP (Dividend Reinvestment) support.
-- **Asset Allocation**: Visual breakdown of your portfolio across different asset classes.
-
-### 5. 🎯 Goal Planning
-- **Goal-Asset Linking**: Directly link specific investments to financial goals (e.g., "Retirement Fund" linked to "ETF Portfolio").
-- **Progress Tracking**: Visual progress bars and shortfall analysis.
-- **Smart Recommendations**: Auto-suggested contribution increases to meet target dates.
-
-### 6. 🤖 Statement Automation
-- **Gmail Sync**: Secure OAuth integration to fetch financial statements automatically.
-- **Smart Parsing**: Automated extraction of transaction data from bank PDF statements.
-- **Privacy First**: All parsing happens locally or securely; no financial data leaves your device.
-- **Manual Upload**: Support for manually uploading statement PDFs for processing.
+**Current release:** [v4.14.1](https://github.com/SachinSirohi/wealthorbit/releases/latest) · Android · Flutter
 
 ---
 
-## 🛠 Tech Stack
+## What it does
 
-- **Framework**: Flutter (Dart)
-- **State Management**: Riverpod
-- **Database**: Drift (SQLite) for robust offline-first data persistence.
-- **Charts**: FL Chart for beautiful, animated visualizations.
-- **UI/UX**: Custom design system with Google Fonts (Poppins/Inter) and Glassmorphism elements.
+**Statement import** — connects to your mailbox over IMAP, finds statement emails from the last three years, opens the PDFs (trying your saved passwords), and extracts every transaction with an LLM. Card statements and account statements from the same bank are told apart by reading the document, so each lands in the right account.
+
+**Accounts and balances** — every account is anchored to the closing balance its latest statement reports, so the balance you see is the bank's number, not a running total that drifts. Credit cards, savings pots (Wio Saving Spaces and similar) and brokerage accounts are modelled separately.
+
+**Reconciliation** — own-account transfers, card repayments, broker funding, ATM withdrawals and EMI instalments are recognised so they count as neither income nor spending. Cross-currency transfers credit the destination in its own currency and book the FX difference as a fee.
+
+**Dashboard and coach** — net worth, cash flow by month, savings rate, budget use and emergency fund, plus a monthly financial-health report written by an LLM from numbers the app computes itself. The coach refuses to score a month that has too little data.
+
+**Data Health** — a coverage grid showing which months each account actually has, which balances a statement has confirmed, and which senders are blocked and why. A ledger with gaps otherwise looks exactly like a complete one.
+
+**Also** — real estate (rental P&L, exit rules), goals linked to assets, SIP and dividend tracking, liabilities with EMI tracking, XIRR/SIP/EMI calculators, PDF reports, encrypted backups.
 
 ---
 
-## 📲 Getting Started
+## Privacy — what leaves your device
+
+Being precise about this matters more than sounding reassuring.
+
+| Data | Where it goes |
+|---|---|
+| Your ledger (accounts, transactions, balances) | Stays on the device, in a local SQLite database. **The database is not encrypted.** |
+| API keys, email app password, PDF passwords | Stay on the device, in the platform keystore via `flutter_secure_storage` (encrypted). |
+| **Statement text** | **Sent to an LLM for extraction** — Google Gemini first, and a self-hosted Qwen endpoint (`llm.edgenroots.org`) for any request Gemini cannot serve. |
+| Coach snapshots, transfer-matching candidates | Sent to the same LLMs: monthly aggregates for the coach, and candidate transaction rows for transfer matching. |
+| Your email | Read over IMAP from the phone. Nothing is relayed through a WealthOrbit server — there isn't one. |
+
+Nothing is stored on a WealthOrbit server, but statement contents do leave the device to be read. If that is not acceptable, don't connect a mailbox; PDFs can be uploaded manually, though they are extracted the same way.
+
+---
+
+## Getting started
 
 ### Prerequisites
-- Flutter SDK (v3.10+)
-- Dart SDK
 
-### Installation
+- Flutter SDK 3.10 or later
+- An Android device or emulator (the app is developed and tested on Android)
+- A Gmail account with an [app password](https://myaccount.google.com/apppasswords) for IMAP
+- A [Google AI Studio](https://aistudio.google.com/apikey) API key for Gemini — the free tier is enough
 
-1. **Clone the repository**
-   ```bash
-   git clone https://github.com/yourusername/wealth-orbit.git
-   cd wealth-orbit
-   ```
-
-2. **Install dependencies & generate database code**
-   ```bash
-   flutter pub get
-   dart run build_runner build --delete-conflicting-outputs
-   ```
-
-3. **Run the app**
-   ```bash
-   flutter run
-   ```
-
-### Building Release APK
-Release builds are **signed and shrunk (R8)**. Signing credentials are read from
-`android/key.properties` (not committed — see `.gitignore`); without it the build
-falls back to debug signing so it still runs.
+### Set up
 
 ```bash
-flutter build apk --release
+git clone https://github.com/SachinSirohi/wealthorbit.git
+cd wealthorbit
+flutter pub get
+dart run build_runner build --delete-conflicting-outputs
 ```
-The output file will be located at: `build/app/outputs/flutter-apk/app-release.apk`
 
-### Running on iOS
-The `ios/` platform folder is included. See **[docs/IOS.md](docs/IOS.md)** for the
-Simulator, physical-iPhone, Codemagic, and GitHub Actions paths.
+### Configure the fallback LLM key
 
-### Quality gates
+The Qwen fallback key is injected at build time and is **never committed** — this repository is public. Copy the template and fill it in:
+
 ```bash
-flutter analyze   # 0 issues
-flutter test      # money-engine + categorization-learning regression tests
+cp dart_defines.example.json dart_defines.json
+```
+
+```json
+{
+  "LLM_API_KEY": "your-qwen-key"
+}
+```
+
+`dart_defines.json` is gitignored. Without it the app still builds and runs; it simply asks for a key in Settings.
+
+The Gemini key is **not** baked in. Add it in the app under **Settings → WealthOrbit AI**, which shows both engines with a field each.
+
+### Run
+
+```bash
+flutter run --dart-define-from-file=dart_defines.json
 ```
 
 ---
 
-## 🔒 Privacy & Security
+## Building a release
 
-WealthOrbit is designed with a "Local-First" philosophy.
-- **Local Database**: Your financial data resides in an encrypted SQLite database on your device.
-- **Direct Processing**: Statement parsing logic runs within the app environment.
-- **No External Servers**: We do not store your financial data on cloud servers.
+```bash
+flutter build apk --release --dart-define-from-file=dart_defines.json
+```
+
+Output: `build/app/outputs/flutter-apk/app-release.apk`
+
+Release builds are signed and shrunk (R8). Signing reads `android/key.properties`, which is gitignored; without it the build falls back to debug signing so it still runs. Install over an existing copy with `adb install -r` — a signature mismatch fails safely rather than wiping data.
+
+Signed APKs for every version are attached to the [GitHub releases](https://github.com/SachinSirohi/wealthorbit/releases).
 
 ---
 
-## 📄 License
+## Testing
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+```bash
+flutter analyze
+flutter test
+```
+
+72 tests cover the import guards: amount plausibility and the outlier rule, statement date parsing across bank formats, card-versus-bank detection, savings-pot recognition, merchant categorisation, card-repayment classification, salary protection, retry classification, LLM model rotation, and the reconciliation money engine. Each encodes a rule that was once wrong and silently corrupted or discarded real data.
+
+`flutter analyze` currently reports two pre-existing lint infos in `password_collection_screen.dart` and no warnings or errors.
+
+---
+
+## How statement import works
+
+```
+IMAP mailbox
+  → discovery (subject + attachment search over 3 years)
+  → statement_queue (one row per email, namespaced by mailbox)
+  → fetch PDF → open with saved passwords (tries every known one)
+  → classify the document: credit card or bank statement
+  → route to the matching account (creating it if needed)
+  → split text into overlapping windows → LLM extraction (Gemini, Qwen fallback)
+  → dates parsed, types normalised, currency checked, duplicates skipped
+  → savings-pot movements become transfers; card credits become repayments
+  → anchor the account to the statement's closing balance
+  → after the batch: re-anchor, categorise, match transfers, refresh the coach
+```
+
+The queue drains a batch at a time in the background every six hours, or on **Sync Now**, and stops cleanly at a deadline so a long backlog never outlasts the Android job window.
+
+---
+
+## Project layout
+
+```
+lib/
+  core/            import rules with no I/O: dates, amounts, statement kind,
+                   savings pots, merchant categories
+  data/
+    database/      Drift schema (v10) and generated code
+    repositories/  app_repository.dart — every read and write
+    services/      IMAP, PDF, LLM router, statement processor, background
+                   jobs, reconciliation, coach, diagnostics
+  features/        one folder per screen
+test/              regression tests for the import rules and money engine
+tools/             check_secrets.sh — run before every commit
+```
+
+Contributor notes — how to build, release and debug, and the decisions behind the import rules — are kept in local `instruction.md` and `memory.md` files, which `.gitignore` deliberately excludes from this public repository.
+
+---
+
+## Licence
+
+No licence file is included in the repository yet.
