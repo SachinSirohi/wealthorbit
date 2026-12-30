@@ -16,6 +16,8 @@ import '../../../data/services/secure_vault.dart';
 import '../../../data/services/imap_service.dart';
 import '../../../data/services/statement_processor.dart';
 import '../../../data/services/gemini_service.dart';
+import '../../../data/services/llm_settings.dart';
+import 'ai_settings_screen.dart';
 import '../../../data/services/background_service.dart';
 import '../../../data/services/backup_service.dart';
 import '../../../data/services/reconciliation_service.dart';
@@ -986,27 +988,47 @@ class _StatementAutomationScreenState extends State<StatementAutomationScreen> {
     );
   }
 
-  /// Which engines are configured. Gemini leads and Qwen backs it up, so
-  /// both matter to what this card should say.
-  Future<({bool any, bool gemini})> _llmKeyState() async => (
-        any: await SecureVault.hasAnyLlmKey(),
-        gemini: await SecureVault.hasGeminiApiKey(),
+  /// What the AI card should say: which engine is in force and whether it
+  /// has what it needs.
+  Future<({bool configured, String line})> _aiStatus() async {
+    final engine = await LlmSettings.engine();
+    final config = await LlmSettings.load();
+    if (engine == LlmEngine.gemini) {
+      return (
+        configured: true,
+        line: config.hasKey
+            ? 'Google Gemini first, ${config.displayName} as backup · '
+                '${GeminiService.activeEngine}'
+            : 'Google Gemini · ${GeminiService.activeEngine}',
       );
+    }
+    return (
+      configured: config.hasKey,
+      line: config.hasKey
+          ? '${config.displayName} on your desktop · tap to test or change'
+          : 'No API key — statements cannot be extracted. Tap to add.',
+    );
+  }
 
-  /// AI engine status + key management. Extraction can't run without a key,
-  /// so its state must be visible at a glance.
+  /// AI engine status. Extraction can't run without a key, so its state
+  /// must be visible at a glance; tapping opens AI settings.
   Widget _buildGeminiCard() {
-    return FutureBuilder<({bool any, bool gemini})>(
-      future: _llmKeyState(),
+    return FutureBuilder<({bool configured, String line})>(
+      future: _aiStatus(),
       builder: (context, snap) {
-        final configured = snap.data?.any ?? false;
-        final hasGemini = snap.data?.gemini ?? false;
+        final configured = snap.data?.configured ?? false;
+        final waiting = !snap.hasData;
         return InkWell(
-          onTap: _showGeminiKeyDialog,
+          onTap: () async {
+            await Navigator.of(context, rootNavigator: true).push(
+              MaterialPageRoute(builder: (_) => const AiSettingsScreen()),
+            );
+            if (mounted) setState(() {});
+          },
           borderRadius: BorderRadius.circular(WoRadius.card),
           child: Container(
             padding: const EdgeInsets.all(16),
-            decoration: configured
+            decoration: configured || waiting
                 ? woCard()
                 : woCard(tint: WoColors.orange).copyWith(
                     border: Border.all(color: WoColors.orange.withValues(alpha: 0.55), width: 1),
@@ -1021,19 +1043,9 @@ class _StatementAutomationScreenState extends State<StatementAutomationScreen> {
                     children: [
                       Text('WealthOrbit AI', style: WoText.subtitle()),
                       Text(
-                        !configured
-                            ? 'No API key — statements cannot be extracted. Tap to add.'
-                            : hasGemini
-                                // Gemini leads; Qwen only picks up calls it
-                                // cannot serve, one at a time.
-                                ? 'Gemini, with Qwen as fallback · ${GeminiService.activeEngine}'
-                                : 'qwen-14b only — add a Gemini key for faster extraction',
+                        snap.data?.line ?? '…',
                         style: GoogleFonts.inter(
-                          color: !configured
-                              ? WoColors.orange
-                              : hasGemini
-                                  ? WoColors.textMid
-                                  : WoColors.gold,
+                          color: configured || waiting ? WoColors.textMid : WoColors.orange,
                           fontSize: 12,
                         ),
                       ),
@@ -1052,178 +1064,6 @@ class _StatementAutomationScreenState extends State<StatementAutomationScreen> {
       },
     );
   }
-
-  /// Both engines, each with its own field.
-  ///
-  /// This was a single unlabelled "AI API Key" box whose description named
-  /// only qwen-14b. Pasting a Google key did the right thing — keys are
-  /// filed by shape — but nothing said so, so there was no way to discover
-  /// that Gemini could be configured at all.
-  Future<void> _showGeminiKeyDialog() async {
-    final geminiController =
-        TextEditingController(text: await SecureVault.getGeminiApiKey() ?? '');
-    final qwenController =
-        TextEditingController(text: await SecureVault.getQwenApiKey() ?? '');
-    if (!mounted) return;
-
-    bool saving = false;
-    String? error;
-
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => Padding(
-          padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
-          child: WoSheet(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('AI engines', style: WoText.title()),
-                const SizedBox(height: 6),
-                Text(
-                  'Statements are read by Gemini first. Qwen picks up any '
-                  'single request Gemini cannot serve, then the next one goes '
-                  'back to Gemini.',
-                  style: WoText.caption(),
-                ),
-                const SizedBox(height: 20),
-
-                _engineField(
-                  label: 'Gemini · primary',
-                  hint: 'AIza…',
-                  controller: geminiController,
-                  blurb: 'Faster and more accurate. Free key from '
-                      'aistudio.google.com/apikey — the free tier is enough; '
-                      'the app paces requests and rotates models to stay in it.',
-                  accent: WoColors.gold,
-                ),
-                const SizedBox(height: 18),
-                _engineField(
-                  label: 'Qwen · fallback',
-                  hint: 'sk-…',
-                  controller: qwenController,
-                  blurb: 'Self-hosted, slower, no quota. Used only when '
-                      'Gemini is rate-limited or unreachable.',
-                  accent: WoColors.indigo,
-                ),
-
-                if (error != null) ...[
-                  const SizedBox(height: 12),
-                  Text(error!,
-                      style: GoogleFonts.inter(color: WoColors.red, fontSize: 12)),
-                ],
-                const SizedBox(height: 22),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    style: WoButtons.primary,
-                    onPressed: saving
-                        ? null
-                        : () async {
-                            setSheetState(() {
-                              saving = true;
-                              error = null;
-                            });
-                            final problem = await _saveEngineKeys(
-                              gemini: geminiController.text.trim(),
-                              qwen: qwenController.text.trim(),
-                            );
-                            if (problem != null) {
-                              setSheetState(() {
-                                saving = false;
-                                error = problem;
-                              });
-                              return;
-                            }
-                            if (ctx.mounted) Navigator.pop(ctx);
-                            if (mounted) setState(() {});
-                          },
-                    child: saving
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                                strokeWidth: 2, color: Colors.black))
-                        : const Text('Validate & save'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _engineField({
-    required String label,
-    required String hint,
-    required TextEditingController controller,
-    required String blurb,
-    required Color accent,
-  }) {
-    final configured = controller.text.trim().isNotEmpty;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Container(
-              width: 3,
-              height: 14,
-              decoration: BoxDecoration(
-                  color: accent, borderRadius: BorderRadius.circular(2)),
-            ),
-            const SizedBox(width: 8),
-            Text(label, style: WoText.subtitle()),
-            const SizedBox(width: 8),
-            WoChip(configured ? 'Set' : 'Not set',
-                color: configured ? WoColors.mint : WoColors.textLo),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Text(blurb, style: WoText.caption(color: WoColors.textLo)),
-        const SizedBox(height: 8),
-        TextField(
-          controller: controller,
-          obscureText: true,
-          style: GoogleFonts.inter(color: WoColors.textHi),
-          decoration: woInput(hint),
-        ),
-      ],
-    );
-  }
-
-  /// Validate whichever keys were supplied and store each in its own slot.
-  /// An empty field clears nothing — it just means "leave this engine as is".
-  Future<String?> _saveEngineKeys({
-    required String gemini,
-    required String qwen,
-  }) async {
-    if (gemini.isEmpty && qwen.isEmpty) {
-      return 'Enter at least one key.';
-    }
-    if (gemini.isNotEmpty) {
-      if (!SecureVault.looksLikeGeminiKey(gemini)) {
-        return 'That does not look like a Google API key — they start with '
-            '"AIza". Paste a Qwen key in the field below instead.';
-      }
-      final problem = await GeminiService.validateAndStoreKey(gemini);
-      if (problem != null) return problem.split('\n').first;
-    }
-    if (qwen.isNotEmpty) {
-      if (SecureVault.looksLikeGeminiKey(qwen)) {
-        return 'That is a Google key — put it in the Gemini field above.';
-      }
-      final problem = await GeminiService.validateAndStoreKey(qwen);
-      if (problem != null) return problem.split('\n').first;
-    }
-    return null;
-  }
-
 
   /// View/update the PDF password used to open this source's statements.
   Future<void> _showPdfPasswordDialog(StatementSource source) async {

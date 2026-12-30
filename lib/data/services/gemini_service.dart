@@ -4,32 +4,26 @@ import 'dart:convert';
 import '../../core/transaction_semantics.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
-import 'secure_vault.dart';
 import 'llm_router.dart';
+import 'llm_settings.dart';
+import 'openai_compat_client.dart';
+import 'secure_vault.dart';
 
-/// OpenAI-compatible client pointed at the WealthOrbit LLM
-/// (`https://llm.edgenroots.org`, model `qwen-14b`).
+/// The app's AI features: statement extraction, the coach, the finance inbox,
+/// transfer matching and one-shot questions.
 ///
-/// qwen-14b is a thinking model. By default it spends the whole budget on
-/// `reasoning_content` and leaves `content` empty, which looks like a timeout
-/// or "0 transactions imported". Every request disables thinking
-/// (`/no_think` + `chat_template_kwargs.enable_thinking=false`).
+/// Requests go to the engine chosen in AI settings (see [LlmRouter]). By
+/// default that is the self-hosted OpenAI-compatible service — the model runs
+/// on the owner's desktop and this app is only its API client.
 ///
 /// The class name is historical (this used to wrap Google Gemini). Call sites
 /// keep using [GeminiService] so the rest of the app does not have to change.
 class GeminiService {
-  static const endpoint = 'https://llm.edgenroots.org/chat/completions';
-  static const model = 'qwen-14b';
-
   /// Budget for one extraction request.
   ///
-  /// Measured against this deployment (qwen-14b, thinking disabled): output
-  /// generation runs at roughly 8-17 tokens/sec and dominates the request —
-  /// time-to-first-token is only ~10-30s. The old 90s ceiling was therefore
-  /// not survivable by any real statement, which is what produced the wall
-  /// of "TimeoutException after 0:01:30" failures. Requests of 400s+ have
-  /// been observed completing, so the "Cloudflare kills at 120s" assumption
-  /// this was built on does not hold.
+  /// Sized for a self-hosted model, where output generation dominates the
+  /// request. An earlier 90s ceiling was not survivable by any real
+  /// statement, which produced a wall of timeout failures.
   static const statementTimeout = Duration(seconds: 240);
 
   /// Output ceiling per window. With the compact row format below a
@@ -53,17 +47,11 @@ class GeminiService {
   /// consume the whole background execution budget.
   static const statementMaxChunks = 12;
 
-  /// Build-time API key, supplied by the release build and NEVER committed:
-  ///
-  ///   flutter build apk --release --dart-define-from-file=dart_defines.json
-  ///
-  /// The default is deliberately empty — this repository is public, and a key
-  /// literal in source is scraped within minutes of being pushed. When it is
-  /// empty the app simply asks the user for their own key in Settings.
-  static const defaultApiKey = String.fromEnvironment('LLM_API_KEY');
+  // There is deliberately no built-in key. A key compiled into the APK can be
+  // read out of it by anyone who has the file, so the credential is typed
+  // into AI settings on the phone and lives only in the encrypted vault.
 
   static bool _ready = false;
-  static String? _lastError;
 
   /// Closing balance reported by the most recent parseStatementText call
   /// (null when the statement didn't state one).
@@ -72,28 +60,10 @@ class GeminiService {
   static String? lastBankStatementDate;
   static String? lastBankCurrency;
 
-  /// Write the built-in key if none is stored, or if the stored key is a
-  /// leftover Google Gemini key (`AIza…`) that this build no longer uses.
-  /// Seed the built-in Qwen key so the FALLBACK engine works out of the box.
-  ///
-  /// This used to write into the single shared key slot and treated anything
-  /// starting with `AIza` as stale — so supplying a Google key deleted it on
-  /// the next launch, which is why Gemini could never be the primary engine.
-  /// It now only ever touches the Qwen slot.
-  static Future<void> seedDefaultKey() async {
-    if (defaultApiKey.isEmpty) return;
-    final existing = await SecureVault.getQwenApiKey();
-    if (existing == null || existing.isEmpty || existing == 'demo-key-not-real') {
-      await SecureVault.setQwenApiKey(defaultApiKey);
-    }
-  }
-
-  /// Ready if a key is present. Does not hit the network (background jobs
-  /// must not stall on a health-check).
+  /// Ready if the engine in force has a key. Does not hit the network
+  /// (background jobs must not stall on a health-check). Never cached as
+  /// "ready": a key can be removed in settings at any time.
   static Future<bool> initialize() async {
-    await seedDefaultKey();
-    // Ready if EITHER engine can answer: Gemini is tried first, Qwen backs
-    // up any call it cannot serve.
     _ready = await SecureVault.hasAnyLlmKey();
     return _ready;
   }
@@ -104,27 +74,45 @@ class GeminiService {
     if (p == null) return 'idle';
     return p == LlmProvider.gemini
         ? 'last used ${LlmRouter.lastModel ?? "Gemini"}'
-        : 'last fell back to Qwen';
+        : 'last used the custom service';
   }
 
-  /// Check if the API key is valid. Returns null if valid, or an error message.
-  /// Check a key and store it in the right slot. A Google key (`AIza…`)
-  /// becomes the primary engine; anything else is treated as a Qwen key.
-  static Future<String?> validateAndStoreKey(String apiKey) async {
+  /// Check a Google key and store it. Returns null when it works.
+  static Future<String?> validateAndStoreGeminiKey(String apiKey) async {
     final key = apiKey.trim();
-    if (key.length < 8) return 'Key is too short';
-
-    if (SecureVault.looksLikeGeminiKey(key)) {
-      final error = await _validateGeminiKey(key);
-      if (error != null) return error;
-      await SecureVault.setGeminiApiKey(key);
-      return null;
+    if (!SecureVault.looksLikeGeminiKey(key)) {
+      return 'That does not look like a Google API key — they start with "AIza".';
     }
-
-    final error = await validateApiKey(key);
+    final error = await _validateGeminiKey(key);
     if (error != null) return error;
-    await SecureVault.setQwenApiKey(key);
+    await SecureVault.setGeminiApiKey(key);
     return null;
+  }
+
+  /// Test the custom service with a small real completion. Returns null when
+  /// the model answered, otherwise a message that is safe to show.
+  ///
+  /// A successful model listing would not be enough: it proves the address
+  /// and the key, not that the model is loaded and ready.
+  static Future<String?> testCustomConnection({
+    String? baseUrl,
+    String? model,
+    String? apiKey,
+  }) async {
+    var config = await LlmSettings.load();
+    config = config.copyWith(
+      baseUrl: baseUrl == null ? null : LlmSettings.normalizeBaseUrl(baseUrl),
+      model: (model == null || model.trim().isEmpty) ? null : model.trim(),
+      apiKey: (apiKey == null || apiKey.trim().isEmpty) ? null : apiKey.trim(),
+    );
+    try {
+      await OpenAiCompatClient(config).testConnection();
+      return null;
+    } on LlmException catch (e) {
+      return e.toString();
+    } catch (_) {
+      return 'The connection test failed.';
+    }
   }
 
   /// Ask Google to list models — the cheapest proof a key works, and it
@@ -143,30 +131,6 @@ class GeminiService {
       return 'Google returned HTTP ${res.statusCode}: ${_shortError(res.body)}';
     } catch (e) {
       return 'Could not reach Google: ${_shortError(e)}';
-    }
-  }
-
-  static Future<String?> validateApiKey(String apiKey) async {
-    if (apiKey.isEmpty || apiKey.length < 8) {
-      return 'Key is too short';
-    }
-    try {
-      final text = await _completeQwen(
-        apiKey: apiKey,
-        user: 'Reply with the single word PONG',
-        jsonMode: false,
-        temperature: 0,
-        maxTokens: 16,
-        timeout: const Duration(seconds: 30),
-      );
-      if (text.trim().isEmpty) {
-        return 'The AI returned an empty response. Check the key and network.';
-      }
-      _lastError = null;
-      return null;
-    } catch (e) {
-      _lastError = e.toString();
-      return 'Failed: ${_shortError(e)}\n\nCheck: API key, internet, firewall';
     }
   }
 
@@ -782,9 +746,8 @@ Rules:
     return true;
   }
 
-  /// Finance inbox uses the configured Gemini provider with Qwen fallback.
+  /// Finance inbox extraction, on the engine chosen in AI settings.
   static Future<Map<String, dynamic>> extractFinanceMail(String prompt, Duration timeout) async {
-    await seedDefaultKey();
     final text = await _complete(user: prompt, jsonMode: true, temperature: 0,
       maxTokens: 5000, timeout: timeout).timeout(timeout);
     final decoded = _decodeJson(text);
@@ -799,10 +762,9 @@ Rules:
     return Map<String,dynamic>.from(decoded);
   }
 
-  /// Every completion in the app goes through here: Gemini first, Qwen as
-  /// the fallback for any single call Gemini cannot serve.
+  /// Every completion in the app goes through here, to the engine chosen in
+  /// AI settings (see [LlmRouter]).
   static Future<String> _complete({
-    String? apiKey,
     required String user,
     required bool jsonMode,
     double temperature = 0.2,
@@ -820,13 +782,9 @@ Rules:
       jsonMode: jsonMode,
       temperature: temperature,
       maxTokens: maxTokens,
-      // Gemini is far quicker than the self-hosted model; it does not need
-      // the long ceiling Qwen's generation rate forces.
-      timeout: timeout > const Duration(seconds: 90)
-          ? const Duration(seconds: 90)
-          : timeout,
-      qwenFallback: () => _completeQwen(
-        apiKey: apiKey,
+      timeout: timeout,
+      custom: () => _completeCustom(
+        system: system,
         user: user,
         jsonMode: jsonMode,
         temperature: temperature,
@@ -836,102 +794,52 @@ Rules:
     );
   }
 
-  /// The self-hosted OpenAI-compatible engine. Kept exactly as it was —
-  /// thinking disabled, one retry on a gateway timeout.
-  static Future<String> _completeQwen({
-    String? apiKey,
+  /// Extra output tokens granted on top of a caller's budget.
+  ///
+  /// The budgets in this file count answer tokens. The self-hosted model
+  /// reasons before it answers and that reasoning is drawn from the same
+  /// `max_tokens`, so without an allowance a long extraction would be cut
+  /// off part-way through its JSON.
+  @visibleForTesting
+  static int reasoningAllowance(String effort) => switch (effort) {
+        'medium' => 2048,
+        'high' => 4096,
+        'xhigh' => 8192,
+        _ => 1024,
+      };
+
+  /// The custom OpenAI-compatible service.
+  ///
+  /// The reply is streamed and collected even though nothing here shows it
+  /// as it arrives: a statement window can take minutes, and the gateway's
+  /// keepalive comments are what stop a proxy in between from giving up on
+  /// a silent connection.
+  static Future<String> _completeCustom({
+    required String system,
     required String user,
     required bool jsonMode,
-    double temperature = 0.2,
-    int maxTokens = 2048,
-    Duration timeout = const Duration(seconds: 120),
+    required double temperature,
+    required int maxTokens,
+    required Duration timeout,
   }) async {
-    final key = apiKey ?? await SecureVault.getQwenApiKey();
-    if (key == null || key.isEmpty) {
-      throw Exception('No fallback AI key configured');
+    final config = await LlmSettings.load();
+    final result = await OpenAiCompatClient(config).completeViaStream(
+      messages: [
+        OpenAiCompatClient.system(system),
+        OpenAiCompatClient.user(user),
+      ],
+      temperature: temperature,
+      maxTokens: maxTokens + reasoningAllowance(config.reasoningEffort),
+      timeout: timeout,
+    );
+    if (jsonMode && result.hitTokenLimit) {
+      // Half a JSON document is not a smaller answer, it is no answer.
+      throw const LlmException(LlmErrorKind.emptyAnswer,
+          'The AI reached its token limit before finishing.');
     }
-
-    final system = jsonMode
-        ? 'You are a JSON generator. Thinking is disabled. Reply with a single valid JSON value and nothing else. No markdown fences. No reasoning.'
-        : 'Thinking is disabled. Answer directly and concisely. No hidden reasoning.';
-
-    final messages = <Map<String, String>>[
-      {'role': 'system', 'content': system},
-      // Qwen thinking models honor this token; without it they fill
-      // reasoning_content and leave content empty.
-      {'role': 'user', 'content': '/no_think\n$user'},
-    ];
-
-    var lastError = '';
-    http.Response? response;
-    for (var attempt = 0; attempt < 2; attempt++) {
-      if (attempt > 0) {
-        debugPrint('🔁 LLM retry after $lastError');
-        await Future<void>.delayed(const Duration(seconds: 8));
-      }
-      try {
-        final res = await http
-            .post(
-              Uri.parse(endpoint),
-              headers: {
-                'Authorization': 'Bearer $key',
-                'Content-Type': 'application/json',
-              },
-              body: json.encode({
-                'model': model,
-                'messages': messages,
-                'temperature': temperature,
-                'max_tokens': maxTokens,
-                'chat_template_kwargs': {'enable_thinking': false},
-              }),
-            )
-            .timeout(timeout);
-        final timedOut = res.statusCode == 408 ||
-            res.statusCode == 524 ||
-            res.body.contains('error_524') ||
-            res.body.contains('Timeout');
-        if (timedOut && attempt == 0) {
-          lastError = 'HTTP ${res.statusCode}';
-          continue;
-        }
-        response = res;
-        break;
-      } on TimeoutException catch (e) {
-        lastError = e.toString();
-        if (attempt == 0) continue;
-        rethrow;
-      }
-    }
-    if (response == null) {
-      throw Exception('AI timed out: $lastError');
-    }
-
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      _lastError = 'HTTP ${response.statusCode}: ${response.body}';
-      debugPrint('❌ LLM error: $_lastError');
-      throw Exception('AI HTTP ${response.statusCode}: ${_shortError(response.body)}');
-    }
-
-    final decoded = json.decode(response.body);
-    if (decoded is! Map) {
-      throw Exception('AI returned a malformed payload');
-    }
-    final choices = decoded['choices'];
-    if (choices is! List || choices.isEmpty) {
-      throw Exception('AI returned no choices');
-    }
-    final message = (choices.first as Map)['message'];
-    var content = (message is Map ? message['content'] : null)?.toString();
-    if (content == null || content.trim().isEmpty) {
-      // Thinking models sometimes still park the answer here.
-      content = (message is Map ? message['reasoning_content'] : null)?.toString();
-    }
-    if (content == null || content.trim().isEmpty) {
-      throw Exception('AI returned an empty response');
-    }
-    debugPrint(
-        '🤖 LLM ${jsonMode ? "json" : "chat"} ${content.length} chars (thinking off)');
-    return content;
+    debugPrint('🤖 ${config.displayName} ${jsonMode ? "json" : "chat"} '
+        '${result.content.length} chars');
+    return result.content;
   }
 
   static dynamic _decodeJson(String raw) {

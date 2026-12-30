@@ -221,7 +221,6 @@ class FinancialHealthService {
       if (existing != null) return existing;
     }
 
-    await GeminiService.seedDefaultKey();
     if (!await GeminiService.initialize()) {
       throw Exception('AI is not configured. Add your API key in Settings.');
     }

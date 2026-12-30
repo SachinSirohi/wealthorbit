@@ -101,6 +101,6 @@ docs/
 !ACCOUNTING.md
 .github/
 
-# Build-time secrets (LLM API key) — never commit.
-# dart_defines.example.json is the committed template and must stay tracked.
+# Old build-time key file. The app no longer reads it (AI keys are typed
+# into AI settings on the phone), but a copy may still be on disk — never commit.
 /dart_defines.json

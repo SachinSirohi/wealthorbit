@@ -2,13 +2,20 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'llm_settings.dart';
 import 'secure_vault.dart';
 
 /// Which engine answered a request.
-enum LlmProvider { gemini, qwen }
+enum LlmProvider { gemini, custom }
 
-/// Routes every LLM call to Gemini first, falling back to the self-hosted
-/// Qwen only for the call that failed.
+/// Routes every LLM call to the engine the user chose.
+///
+/// With the custom OpenAI-compatible service selected (the default once it
+/// has a key) that service is the ONLY one used: a failure is reported, it
+/// is never quietly retried against a cloud provider.
+///
+/// With Gemini selected, Gemini goes first and a call it cannot serve falls
+/// back to the custom service — the user's own desktop — for that call only.
 ///
 /// Gemini is markedly faster and more accurate on statement extraction, but
 /// its free tier is rate- and quota-limited. Two mechanisms keep requests
@@ -18,12 +25,12 @@ enum LlmProvider { gemini, qwen }
 ///
 /// The fallback is deliberately NOT sticky. A quota rejection says nothing
 /// about the next request, which may be a minute later or against a
-/// different model, so every call starts at Gemini again. Sticking to Qwen
-/// after one 429 would surrender the better engine for the rest of a long
+/// different model, so every call starts at Gemini again. Sticking to the
+/// fallback after one 429 would surrender the better engine for the rest of a long
 /// import because of a single busy moment.
 class LlmRouter {
   /// Free-tier models in preference order. Quota is tracked per model, so a
-  /// rotation multiplies the headroom available before Qwen is needed. Lite
+  /// rotation multiplies the headroom available before a fallback is needed. Lite
   /// variants sit lower: they are cheaper on quota but weaker at extraction.
   static const geminiModels = <String>[
     'gemini-2.5-flash',
@@ -98,7 +105,11 @@ class LlmRouter {
     return Duration(milliseconds: (seconds * 1000).round());
   }
 
-  /// Run a completion: Gemini first, Qwen only if Gemini could not answer.
+  /// Longest a single Gemini request may run. Gemini answers quickly; the
+  /// long ceilings callers pass exist for the self-hosted model.
+  static const geminiTimeoutCap = Duration(seconds: 90);
+
+  /// Run a completion on the engine in force (see the class comment).
   static Future<String> complete({
     required String system,
     required String user,
@@ -106,9 +117,11 @@ class LlmRouter {
     required double temperature,
     required int maxTokens,
     required Duration timeout,
-    required Future<String> Function() qwenFallback,
+    required Future<String> Function() custom,
   }) async {
-    final geminiKey = await SecureVault.getGeminiApiKey();
+    final engine = await LlmSettings.engine();
+    final geminiKey =
+        engine == LlmEngine.gemini ? await SecureVault.getGeminiApiKey() : null;
     if (geminiKey != null && geminiKey.isNotEmpty) {
       try {
         final text = await _completeWithGemini(
@@ -118,20 +131,22 @@ class LlmRouter {
           jsonMode: jsonMode,
           temperature: temperature,
           maxTokens: maxTokens,
-          timeout: timeout,
+          timeout: timeout > geminiTimeoutCap ? geminiTimeoutCap : timeout,
         );
         lastProvider = LlmProvider.gemini;
         return text;
       } catch (e) {
-        // Fall through to Qwen for THIS call only. The next one tries Gemini
-        // again — see the class comment.
-        debugPrint('↩️ Gemini unavailable, using Qwen for this call: ${_short(e)}');
+        // Without the user's own service to turn to, this is simply a
+        // failure. With it, THIS call goes there; the next tries Gemini again.
+        if (!await SecureVault.hasCustomLlmApiKey()) rethrow;
+        debugPrint('↩️ Gemini unavailable, using the custom service for this '
+            'call: ${_short(e)}');
       }
     }
 
-    final text = await qwenFallback();
-    lastProvider = LlmProvider.qwen;
-    lastModel = 'qwen-14b';
+    final text = await custom();
+    lastProvider = LlmProvider.custom;
+    lastModel = null;
     return text;
   }
 

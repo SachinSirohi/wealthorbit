@@ -965,7 +965,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _openAiChat() {
     if (_repo == null) return;
-    Navigator.of(context).push(
+    // Above the shell: its floating add button would otherwise sit on top of
+    // the chat's Send / Stop button.
+    Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute(
         builder: (_) => AiChatScreen(
           repository: _repo!,

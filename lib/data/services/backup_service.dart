@@ -45,7 +45,7 @@ class BackupService {
       throw BackupException('No local database to export.');
     }
     final sqlite = await dbFile.readAsBytes();
-    final vault = await SecureVault.exportAll();
+    final vault = await SecureVault.exportForBackup();
 
     final header = utf8.encode(jsonEncode({
       'v': 1,

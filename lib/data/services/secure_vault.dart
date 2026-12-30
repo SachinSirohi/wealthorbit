@@ -84,9 +84,56 @@ class SecureVault {
   static bool looksLikeGeminiKey(String key) =>
       RegExp(r'^AIza[0-9A-Za-z_-]{30,}$').hasMatch(key.trim());
 
-  /// True once either engine can answer.
+  /// True once an engine the app can actually use has a key: the custom
+  /// OpenAI-compatible service (Muse) or Google Gemini. The old Qwen slot no
+  /// longer counts — nothing sends that key anywhere.
   static Future<bool> hasAnyLlmKey() async =>
-      await hasGeminiApiKey() || await hasQwenApiKey();
+      await hasCustomLlmApiKey() || await hasGeminiApiKey();
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // CUSTOM OPENAI-COMPATIBLE SERVICE (Muse)
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  /// The credential for the self-hosted service. Entered by the user in AI
+  /// settings, encrypted at rest behind an Android Keystore key, never built
+  /// into the APK and never written to a backup (see [exportForBackup]).
+  static const customLlmApiKeyName = 'custom_llm_api_key';
+
+  static Future<void> setCustomLlmApiKey(String key) async {
+    await _storage.write(key: customLlmApiKeyName, value: key.trim());
+  }
+
+  static Future<String?> getCustomLlmApiKey() async {
+    final key = (await _storage.read(key: customLlmApiKeyName))?.trim();
+    return (key == null || key.isEmpty) ? null : key;
+  }
+
+  static Future<bool> hasCustomLlmApiKey() async =>
+      (await getCustomLlmApiKey()) != null;
+
+  static Future<void> clearCustomLlmApiKey() async {
+    await _storage.delete(key: customLlmApiKeyName);
+  }
+
+  static Future<void> clearGeminiApiKey() async {
+    await _storage.delete(key: _geminiApiKey);
+  }
+
+  /// Non-secret preferences that both the app and the background isolate
+  /// need (base URL, model id, chosen engine). They live here only because
+  /// this store is already readable from both.
+  static Future<String?> readPreference(String name) async {
+    final v = (await _storage.read(key: name))?.trim();
+    return (v == null || v.isEmpty) ? null : v;
+  }
+
+  static Future<void> writePreference(String name, String? value) async {
+    if (value == null || value.trim().isEmpty) {
+      await _storage.delete(key: name);
+    } else {
+      await _storage.write(key: name, value: value.trim());
+    }
+  }
 
   // ═══════════════════════════════════════════════════════════════════════════
   // PDF PASSWORDS (Per Bank)
@@ -180,11 +227,18 @@ class SecureVault {
     await _storage.write(key: _onboardingComplete, value: complete.toString());
   }
   
-  // Check onboarding completion
+  /// Onboarding is done once a base currency is chosen and the user either
+  /// finished the flow or already has an engine configured.
+  ///
+  /// The stored flag used to be ignored in favour of "has an AI key". With no
+  /// key built into the app any more, that would send every existing install
+  /// back through onboarding on its next launch, so an install that had the
+  /// old built-in key also counts as done.
   static Future<bool> isOnboardingComplete() async {
     final currency = await _storage.read(key: _baseCurrency);
-    // Either engine counts — the app is usable on the fallback alone.
-    return currency != null && await hasAnyLlmKey();
+    if (currency == null) return false;
+    if ((await _storage.read(key: _onboardingComplete)) == 'true') return true;
+    return await hasAnyLlmKey() || await hasQwenApiKey();
   }
   
   // ── Email accounts (IMAP) — supports MULTIPLE accounts ────────────────────
@@ -289,18 +343,26 @@ class SecureVault {
   // UTILITIES
   // ═══════════════════════════════════════════════════════════════════════════
   
-  /// Snapshot of every vault entry (API key, IMAP accounts, PDF passwords).
-  static Future<Map<String, String>> exportAll() async {
-    return await _storage.readAll();
+  /// Vault entries for a backup file (IMAP accounts, PDF passwords, the
+  /// Gemini key, preferences). The self-hosted service credential is left
+  /// out on purpose: it stays on the phone it was typed into.
+  static Future<Map<String, String>> exportForBackup() async {
+    final all = Map<String, String>.from(await _storage.readAll());
+    all.remove(customLlmApiKeyName);
+    return all;
   }
 
-  /// Replace the vault with a backup snapshot.
+  /// Replace the vault with a backup snapshot. The backup carries no
+  /// self-hosted service credential, so the one already on this phone (if
+  /// any) is kept rather than wiped along with everything else.
   static Future<void> restoreAll(Map<String, String> data) async {
+    final keptKey = await getCustomLlmApiKey();
     await _storage.deleteAll();
     for (final entry in data.entries) {
-      if (entry.key.isEmpty) continue;
+      if (entry.key.isEmpty || entry.key == customLlmApiKeyName) continue;
       await _storage.write(key: entry.key, value: entry.value);
     }
+    if (keptKey != null) await setCustomLlmApiKey(keptKey);
   }
 
   /// Clear all stored data (for logout/reset)

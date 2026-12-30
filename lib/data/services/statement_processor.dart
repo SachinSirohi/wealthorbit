@@ -65,7 +65,6 @@ class StatementProcessor {
   /// Ensure the statement LLM is configured and initialized.
   /// Returns null on success, or a user-facing error message.
   static Future<String?> ensureGeminiReady() async {
-    await GeminiService.seedDefaultKey();
     if (!await SecureVault.hasAnyLlmKey()) {
       return 'Add an AI API key in Settings to extract statements.';
     }

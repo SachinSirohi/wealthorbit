@@ -10,7 +10,6 @@ import 'core/theme/wo_design.dart';
 import 'data/services/secure_vault.dart';
 import 'data/services/notification_service.dart';
 import 'data/services/background_service.dart';
-import 'data/services/gemini_service.dart';
 import 'data/repositories/app_repository.dart';
 import 'data/services/fx_service.dart';
 import 'data/services/demo_data_service.dart';
@@ -435,13 +434,6 @@ void main() async {
       }
     } catch (e) {
       debugPrint('absurd_tx_quarantine skipped: $e');
-    }
-
-    // Built-in Qwen key so extraction works without a Google Gemini key.
-    try {
-      await GeminiService.seedDefaultKey();
-    } catch (e) {
-      debugPrint('AI key seed error: $e');
     }
 
     // Marketing/demo builds only (flutter build … --dart-define=DEMO=true):

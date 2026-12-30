@@ -186,7 +186,6 @@ Future<void> _processStatementQueue({
       return;
     }
 
-    await GeminiService.seedDefaultKey();
     if (!await SecureVault.hasAnyLlmKey()) {
       debugPrint('🤖 AI API key not configured, skipping statement processing');
       return;

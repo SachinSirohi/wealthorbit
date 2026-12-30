@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android Auto Backup (Android 11 and older).
+
+  The secure vault holds the AI service key, mailbox passwords and PDF
+  passwords. It is encrypted with a key that never leaves this phone's
+  Android Keystore, so a copy in a cloud backup could not be read on another
+  device anyway - and credentials have no business being in a backup.
+-->
+<full-backup-content>
+    <exclude domain="sharedpref" path="FlutterSecureStorage.xml"/>
+</full-backup-content>

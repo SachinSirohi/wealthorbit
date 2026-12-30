@@ -111,7 +111,7 @@ Snapshot metrics (base currency):
 ${json.encode(snap)}
 ''';
     if (!mounted) return;
-    await Navigator.of(context).push(
+    await Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute(
         builder: (_) => AiChatScreen(
           repository: _repo!,

@@ -7,6 +7,7 @@ import 'package:permission_handler/permission_handler.dart';
 import '../../../core/theme/wo_design.dart';
 import '../../../data/services/secure_vault.dart';
 import '../../../data/services/gemini_service.dart';
+import '../../../data/services/llm_settings.dart';
 import '../../../data/services/imap_service.dart';
 import '../../../data/services/backup_service.dart';
 import 'package:go_router/go_router.dart';
@@ -310,7 +311,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             const SizedBox(height: 16),
 
             Text(
-              'WealthOrbit uses a built-in AI (qwen-14b) to parse bank statements. You can continue with the default key, or paste your own.',
+              'WealthOrbit reads your statements with ${LlmSettings.defaultDisplayName}, the model running on your own desktop. Paste its API key below, or skip this and add it later under Settings.',
               style: WoText.body(),
             ).animate().fadeIn(delay: 200.ms),
 
@@ -323,7 +324,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Built-in AI is ready',
+                    'Your key stays on this phone',
                     style: GoogleFonts.poppins(
                       fontSize: 16,
                       fontWeight: FontWeight.w600,
@@ -332,7 +333,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Tap Continue to use the included key. Optional: paste a custom key below and Validate.',
+                    'It is encrypted on this device, never built into the app and never put in a backup. Your desktop and its tunnel must be running for the test to pass.',
                     style: WoText.caption(),
                   ),
                 ],
@@ -351,15 +352,27 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               ),
               decoration: woInput(
                 'AI API key',
-                hint: 'Leave blank to use the built-in key',
+                hint: 'Leave blank to add it later',
                 icon: CupertinoIcons.sparkles,
               ).copyWith(
                 errorText: _keyError,
+                errorMaxLines: 4,
                 suffixIcon: _keyValidated
                     ? Icon(CupertinoIcons.checkmark_circle_fill, color: WoColors.mint)
                     : null,
               ),
-              obscureText: false, // Changed from true to allow viewing API key
+              obscureText: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              keyboardType: TextInputType.visiblePassword,
+              onChanged: (_) {
+                if (_keyValidated || _keyError != null) {
+                  setState(() {
+                    _keyValidated = false;
+                    _keyError = null;
+                  });
+                }
+              },
             ),
 
             const SizedBox(height: 16),
@@ -376,7 +389,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         height: 20,
                         child: CircularProgressIndicator(strokeWidth: 2, color: WoColors.textMid),
                       )
-                    : const Text('Validate Key'),
+                    : const Text('Test connection'),
               ),
             ),
 
@@ -385,16 +398,17 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             _buildPrimaryButton(
               'Continue',
               () async {
+                // A key that has not been tested is still kept: the desktop
+                // may simply be off right now, and that must not block setup.
                 final typed = _apiKeyController.text.trim();
-                if (typed.isNotEmpty) {
-                  if (!_keyValidated) {
-                    setState(() => _keyError = 'Validate the custom key first, or clear the field to use the built-in key.');
-                    return;
+                if (typed.isNotEmpty && !_keyValidated) {
+                  if (SecureVault.looksLikeGeminiKey(typed)) {
+                    await SecureVault.setGeminiApiKey(typed);
+                  } else {
+                    await SecureVault.setCustomLlmApiKey(typed);
                   }
-                  // validateAndStoreKey already filed it in the right slot.
-                } else {
-                  await GeminiService.seedDefaultKey();
                 }
+                _apiKeyController.clear();
                 _nextPage();
               },
             ),
@@ -754,8 +768,16 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     });
     
     try {
-      // Returns null if valid, or error message string if invalid
-      final errorMsg = await GeminiService.validateAndStoreKey(key);
+      // A Google key is checked with Google; anything else is the key for
+      // the desktop service, proven with one small real completion.
+      String? errorMsg;
+      if (SecureVault.looksLikeGeminiKey(key)) {
+        errorMsg = await GeminiService.validateAndStoreGeminiKey(key);
+      } else {
+        errorMsg = await GeminiService.testCustomConnection(apiKey: key);
+        if (errorMsg == null) await SecureVault.setCustomLlmApiKey(key);
+      }
+      if (!mounted) return;
       setState(() {
         _isValidatingKey = false;
         if (errorMsg == null) {
@@ -768,7 +790,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     } catch (e) {
       setState(() {
         _isValidatingKey = false;
-        _keyError = 'Error validating key: $e';
+        _keyError = 'The connection test failed.';
       });
     }
   }
