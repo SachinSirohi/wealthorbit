@@ -48,7 +48,7 @@ class _AnnualPlanningScreenState extends State<AnnualPlanningScreen> {
     final categories = await _repo!.getAllCategories();
     final byCategoryName = await _repo!.getExpensesByCategory(
       DateTime(lastYear, 1, 1),
-      DateTime(lastYear, 12, 31),
+      DateTime(lastYear + 1, 1, 1),
     );
     final breakdown = <Map<String, dynamic>>[];
 

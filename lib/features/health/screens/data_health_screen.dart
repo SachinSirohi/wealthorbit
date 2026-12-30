@@ -148,7 +148,7 @@ class _DataHealthScreenState extends State<DataHealthScreen> {
             children: [
               _stat('$coveredCells', 'months with data', WoColors.mint),
               _stat('$blockedCells', 'months blocked', WoColors.red),
-              _stat('$anchored/$totalAccounts', 'accounts confirmed', WoColors.blue),
+              _stat('$anchored/$totalAccounts', 'statement anchors', WoColors.blue),
               _stat('$_totalTransactions', 'transactions', WoColors.textHi),
               _stat('$uncatPct%', 'uncategorised', WoColors.gold),
             ],
@@ -339,7 +339,7 @@ class _DataHealthScreenState extends State<DataHealthScreen> {
     final String state;
     final Color color;
     if (untrusted) {
-      state = 'Not counted — no statement has confirmed this balance';
+      state = 'Excluded: unverified, estimated, stale or unexplained';
       color = WoColors.red;
     } else if (anchor == null) {
       state = 'Never confirmed by a statement';

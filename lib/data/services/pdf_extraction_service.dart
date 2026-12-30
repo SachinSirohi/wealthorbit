@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import '../../core/safe_errors.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
 
 /// Service for PDF password testing and text extraction.
@@ -7,7 +8,6 @@ import 'package:syncfusion_flutter_pdf/pdf.dart';
 /// is synchronous, CPU-heavy work, and running it on the UI isolate blocks the
 /// thread (chaining it across many statements caused ANRs / "app hung").
 class PdfExtractionService {
-
   /// Test if a password can open a PDF. Returns true if it works.
   static Future<bool> testPassword(Uint8List pdfBytes, String password) =>
       compute(_testPasswordWorker, (pdfBytes, password));
@@ -19,14 +19,18 @@ class PdfExtractionService {
   /// Extract text from a PDF. Returns the text, or null if extraction yields
   /// nothing. Throws if the document can't be opened (e.g. wrong password) —
   /// callers rely on this to detect a bad password.
-  static Future<String?> extractText(Uint8List pdfBytes, {String? password}) async {
+  static Future<String?> extractText(
+    Uint8List pdfBytes, {
+    String? password,
+  }) async {
     try {
       final text = await compute(_extractTextWorker, (pdfBytes, password));
       debugPrint('✅ Extracted ${text?.length ?? 0} characters from PDF');
       return text;
     } catch (e) {
-      debugPrint('❌ Failed to open PDF (wrong password?): $e');
-      rethrow;
+      final safe = safeErrorMessage(e);
+      debugPrint('❌ Failed to open PDF: $safe');
+      throw Exception(safe);
     }
   }
 
@@ -82,12 +86,16 @@ String? _extractTextWorker((Uint8List, String?) args) {
     final buffer = StringBuffer();
     final extractor = PdfTextExtractor(document);
     for (int i = 0; i < document.pages.count; i++) {
-      buffer.writeln(extractor.extractText(startPageIndex: i, endPageIndex: i));
+      final page = extractor.extractText(startPageIndex: i, endPageIndex: i);
+      buffer.writeln('[PAGE ${i + 1}]');
+      buffer.writeln(
+        page.trim().isEmpty
+            ? '[NO READABLE TEXT ON THIS PAGE — CHECK FOR SCANNED CONTENT]'
+            : page,
+      );
     }
     final text = buffer.toString().trim();
     return text.isEmpty ? null : text;
-  } catch (_) {
-    return null; // opened fine, but extraction failed
   } finally {
     document.dispose();
   }

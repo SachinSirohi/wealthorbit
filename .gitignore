@@ -94,10 +94,11 @@ android/app/upload-keystore.jks
 # Exceptions to above rules.
 !**/ios/**/*.xcworkspace
 
-# Ignore docs and markdown files except README.md
+# Keep private working notes out of Git; allow public product documentation.
 docs/
 *.md
 !README.md
+!ACCOUNTING.md
 .github/
 
 # Build-time secrets (LLM API key) — never commit.

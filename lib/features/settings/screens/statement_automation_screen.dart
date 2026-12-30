@@ -1445,7 +1445,11 @@ class _StatementAutomationScreenState extends State<StatementAutomationScreen> {
     }
     final geminiError = await StatementProcessor.ensureGeminiReady();
     if (geminiError != null) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(geminiError)));
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(geminiError)));
+      }
       return;
     }
     try {
@@ -1457,7 +1461,11 @@ class _StatementAutomationScreenState extends State<StatementAutomationScreen> {
       if (result == null) return;
       final bytes = result.files.single.bytes;
       if (bytes == null) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not read file')));
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('Could not read file')));
+        }
         return;
       }
 
@@ -1465,7 +1473,9 @@ class _StatementAutomationScreenState extends State<StatementAutomationScreen> {
       if (accountId == null) return;
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('⏳ Extracting statement…')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('⏳ Extracting statement…')),
+        );
       }
 
       final statementId = DateTime.now().millisecondsSinceEpoch.toString();
@@ -1477,27 +1487,36 @@ class _StatementAutomationScreenState extends State<StatementAutomationScreen> {
 
       // Record the outcome for history — `empty` when nothing was imported,
       // so the reason stays visible in the failed list.
-      await _repo!.insertStatementQueueItem(StatementQueueCompanion.insert(
-        id: statementId,
-        emailId: 'manual_upload',
-        subject: 'Manual Upload: ${result.files.single.name}',
-        emailDate: DateTime.now(),
-        status: Value(imported.isEmpty ? 'empty' : 'completed'),
-        errorMessage: Value(imported.emptyReason),
-        processedAt: Value(DateTime.now()),
-      ));
+      await _repo!.insertStatementQueueItem(
+        StatementQueueCompanion.insert(
+          id: statementId,
+          emailId: 'manual_upload',
+          subject: 'Manual Upload: ${result.files.single.name}',
+          emailDate: DateTime.now(),
+          status: Value(imported.skipped ? 'skipped' : imported.isEmpty ? 'empty' : 'completed'),
+          errorMessage: Value(imported.emptyReason),
+          processedAt: Value(DateTime.now()),
+        ),
+      );
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(imported.imported > 0
-              ? '✅ Imported ${imported.imported} transactions'
-              : imported.emptyReason ?? 'No transactions found in statement')),
+          SnackBar(
+            content: Text(
+              imported.imported > 0
+                  ? '✅ Imported ${imported.imported} transactions · ${imported.balances} account balances'
+                  : imported.balances > 0 ? 'Updated ${imported.balances} account balances' : imported.emptyReason ??
+                        'No transactions found in statement',
+            ),
+          ),
         );
       }
       _loadData();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Error: $e')));
       }
     }
   }
@@ -1607,7 +1626,11 @@ class _StatementAutomationScreenState extends State<StatementAutomationScreen> {
   Future<void> _syncEmails() async {
     final geminiError = await StatementProcessor.ensureGeminiReady();
     if (geminiError != null) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(geminiError)));
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(geminiError)));
+      }
       return;
     }
     if (_accounts.isEmpty) {
@@ -1622,7 +1645,9 @@ class _StatementAutomationScreenState extends State<StatementAutomationScreen> {
     if (sources.isEmpty) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Add an email source first (＋ under Email Sources)')),
+          const SnackBar(
+            content: Text('Add an email source first (＋ under Email Sources)'),
+          ),
         );
       }
       return;
@@ -1653,10 +1678,13 @@ class _StatementAutomationScreenState extends State<StatementAutomationScreen> {
       final stillQueued = _queue.length;
       if (stillQueued > StatementBacklog.drainBatchSize) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(
-                'Processed a batch. $stillQueued still queued — tap Sync Now again.'),
-          ));
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Processed a batch. $stillQueued still queued — tap Sync Now again.',
+              ),
+            ),
+          );
         }
         return;
       }
@@ -1677,15 +1705,23 @@ class _StatementAutomationScreenState extends State<StatementAutomationScreen> {
 
           for (final source in sources) {
             if (syncedSources.contains(source.id)) continue;
-            await Future<void>.delayed(Duration.zero); // yield so the UI stays responsive
-            final message = await imap.fetchLatestMessageForSender(source.senderEmail);
+            await Future<void>.delayed(
+              Duration.zero,
+            ); // yield so the UI stays responsive
+            final message = await imap.fetchLatestMessageForSender(
+              source.senderEmail,
+            );
             if (message == null) continue;
 
             // Statement-level dedupe: skip if this exact email was already
             // extracted (transaction-level dedupe still backstops overlaps).
             final uid = message.uid;
-            if (uid != null && source.lastProcessedUid != null && uid <= source.lastProcessedUid!) {
-              debugPrint('⏭️ ${source.bankName}: statement UID $uid already processed');
+            if (uid != null &&
+                source.lastProcessedUid != null &&
+                uid <= source.lastProcessedUid!) {
+              debugPrint(
+                '⏭️ ${source.bankName}: statement UID $uid already processed',
+              );
               syncedSources.add(source.id);
               continue;
             }
@@ -1706,8 +1742,12 @@ class _StatementAutomationScreenState extends State<StatementAutomationScreen> {
               debugPrint('⏭️ ${source.bankName}: no account mapped — skipped');
               continue;
             }
-            final brokerage = isBrokerageSender('${source.bankName} ${source.senderEmail}');
+            final brokerage = isBrokerageSender(
+              '${source.bankName} ${source.senderEmail}',
+            );
             try {
+              if (pdfs.isEmpty) continue;
+              String? attachmentError;
               for (final pdf in pdfs) {
                 final result = brokerage
                     ? await processor.processBrokeragePdf(
@@ -1722,24 +1762,34 @@ class _StatementAutomationScreenState extends State<StatementAutomationScreen> {
                         bytes: pdf,
                         accountId: accountId,
                         pdfPassword: password,
-                        statementId: source.id,
+                        statementId: 'mail_${source.id}_${message.uid}',
                         sourceId: source.id,
                         senderEmail: source.senderEmail,
                       );
                 totalImported += result.imported;
-                if (result.isEmpty && result.emptyReason != null) {
+                if (result.isEmpty &&
+                    !result.skipped &&
+                    result.emptyReason != null) {
+                  attachmentError ??= result.emptyReason;
                   debugPrint('⚪️ ${source.bankName}: ${result.emptyReason}');
                 }
               }
+              if (attachmentError != null) {
+                throw FormatException(attachmentError);
+              }
               syncedSources.add(source.id);
-              if (uid != null) await _repo!.setSourceLastProcessedUid(source.id, uid);
+              if (uid != null) {
+                await _repo!.setSourceLastProcessedUid(source.id, uid);
+              }
               await _repo!.updateStatementSource(
                 source.id,
                 StatementSourcesCompanion(lastSyncAt: Value(DateTime.now())),
               );
             } catch (e) {
               failures++;
-              debugPrint('Statement processing failed for ${source.bankName}: $e');
+              debugPrint(
+                'Statement processing failed for ${source.bankName}: $e',
+              );
             }
           }
         } finally {
@@ -1763,11 +1813,13 @@ class _StatementAutomationScreenState extends State<StatementAutomationScreen> {
             : ' Map ${unmappedSources.join(', ')} to an account.';
         final msg = totalImported > 0
             ? '✅ Imported $totalImported transactions'
-                '${failures > 0 ? ' ($failures need attention)' : ''}$unmapped'
+                  '${failures > 0 ? ' ($failures need attention)' : ''}$unmapped'
             : failures > 0
-                ? '⚠️ Nothing imported — $failures statement(s) need attention.$unmapped'
-                : 'No new statement transactions found';
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+            ? '⚠️ Nothing imported — $failures statement(s) need attention.$unmapped'
+            : 'No new statement transactions found';
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(msg)));
       }
     } catch (e) {
       if (mounted) {

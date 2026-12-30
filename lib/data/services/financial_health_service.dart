@@ -46,11 +46,11 @@ class FinancialHealthService {
         : 0.0;
 
     final start = DateTime(y, m, 1);
-    final end = DateTime(y, m + 1, 1).subtract(const Duration(milliseconds: 1));
+    final end = DateTime(y, m + 1, 1);
     final byCat = await repository.getExpensesByCategory(start, end);
     final prevByCat = await repository.getExpensesByCategory(
       DateTime(prev.year, prev.month, 1),
-      DateTime(prev.year, prev.month + 1, 1).subtract(const Duration(milliseconds: 1)),
+      DateTime(prev.year, prev.month + 1, 1),
     );
     final movers = <Map<String, dynamic>>[];
     for (final e in byCat.entries) {
@@ -65,9 +65,9 @@ class FinancialHealthService {
         ((b['delta'] as num).abs()).compareTo((a['delta'] as num).abs()));
 
     // 50/30/20 vs budgets this month
-    final budgets = await repository.getAllBudgets();
-    final monthBudgets =
-        budgets.where((b) => b.year == y && b.month == m).toList();
+    // The budgets in force this month, including a set inherited from an
+    // earlier month, so the coach and the Budget screen agree.
+    final monthBudgets = (await repository.getEffectiveBudgets(y, m)).budgets;
     final categories = await repository.getAllCategories();
     final catType = {for (final c in categories) c.id: c.budgetType};
     double needsLimit = 0, wantsLimit = 0, futureLimit = 0;
@@ -90,11 +90,11 @@ class FinancialHealthService {
     double bankCash = 0;
     final cashMix = <String, double>{};
     for (final a in accounts) {
-      if (!a.isActive) continue;
+      if (!a.isActive || await repository.isBalanceUntrustworthy(a)) continue;
       final baseBal = await repository.toBase(a.balance, a.currencyCode);
       cashMix[a.currencyCode] = (cashMix[a.currencyCode] ?? 0) + baseBal;
       if (a.type == 'credit_card') {
-        ccBalance += baseBal.abs();
+        if (baseBal < 0) ccBalance -= baseBal;
       } else if (a.type == 'bank' || a.type == 'wallet') {
         if (a.balance > 0) bankCash += baseBal;
       }
@@ -118,7 +118,8 @@ class FinancialHealthService {
     // ledger, which is worse than showing nothing.
     final txCount = await repository.countTransactionsInMonth(y, m);
     final needAttention = await repository.countStatementsNeedingAttention();
-    final dataSufficient = txCount >= minTransactionsToScore;
+    final unverifiedAccounts = await repository.getUntrustworthyAccounts();
+    final dataSufficient = txCount >= minTransactionsToScore && needAttention == 0 && unverifiedAccounts.isEmpty;
 
     final score = dataSufficient
         ? _score(
@@ -162,6 +163,7 @@ class FinancialHealthService {
       'transaction_count': txCount,
       'statements_needing_attention': needAttention,
       'data_sufficient': dataSufficient,
+      'unverified_accounts': unverifiedAccounts.map((a) => a.name).toList(),
       'score': score,
     };
   }

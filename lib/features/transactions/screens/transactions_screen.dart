@@ -73,7 +73,15 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 
   List<Transaction> get _filteredTransactions {
     if (_filterType == 'all') return _transactions;
-    return _transactions.where((t) => t.type == _filterType).toList();
+    return _transactions.where((t) {
+      if (_filterType == 'income') return AppRepository.incomeEffect(t) > 0;
+      if (_filterType == 'expense') return AppRepository.expenseEffect(t) != 0;
+      if (_filterType == 'transfer') {
+        return t.type == 'transfer' ||
+            kInternalTransferClasses.contains(t.txnClass);
+      }
+      return true;
+    }).toList();
   }
 
   @override
@@ -161,8 +169,10 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   }
 
   Widget _buildSummaryCard() {
-    double totalIncome = _transactions.where((t) => t.type == 'income').fold(0.0, (sum, t) => sum + t.amountBase);
-    double totalExpense = _transactions.where((t) => t.type == 'expense').fold(0.0, (sum, t) => sum + t.amountBase);
+    final totalIncome = _transactions.fold<double>(
+      0, (sum, t) => sum + AppRepository.incomeEffect(t));
+    final totalExpense = _transactions.fold<double>(
+      0, (sum, t) => sum + AppRepository.expenseEffect(t));
 
     return SliverToBoxAdapter(
       child: Container(
@@ -256,7 +266,10 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   }
 
   Widget _buildTransactionTile(Transaction transaction) {
-    if (transaction.type == 'transfer') return _buildTransferTile(transaction);
+    if (transaction.type == 'transfer' ||
+        kInternalTransferClasses.contains(transaction.txnClass)) {
+      return _buildTransferTile(transaction);
+    }
     final category = _categories.firstWhere(
       (c) => c.id == transaction.categoryId,
       orElse: () => _defaultCategory(),
@@ -367,6 +380,11 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     final received = (t.toAmount != null && t.toCurrency != null)
         ? CurrencyUtils.format(t.toAmount!, t.toCurrency!, decimals: 2)
         : null;
+    final from = _accountName(t.accountId);
+    final to = t.transferAccountId == null ? null : _accountName(t.transferAccountId);
+    final subtitle = to == null
+        ? '$label · $from · not counted as income or spending'
+        : '$label · $from → $to';
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 5),
       decoration: woCard(radius: 18),
@@ -375,7 +393,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         leading: WoIconBubble(CupertinoIcons.arrow_right_arrow_left, color: WoColors.indigo, size: 46),
         title: Text(t.description, style: WoText.subtitle(), maxLines: 1, overflow: TextOverflow.ellipsis),
         subtitle: Text(
-          '$label · ${_accountName(t.accountId)} → ${_accountName(t.transferAccountId)}',
+          subtitle,
           style: WoText.caption(), maxLines: 1, overflow: TextOverflow.ellipsis,
         ),
         trailing: Column(
@@ -505,11 +523,24 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   void _showTransactionSheet(Transaction? existing) {
     final isEditing = existing != null;
     final descController = TextEditingController(text: existing?.description ?? '');
-    final amountController = TextEditingController(text: existing?.amountSource.toString() ?? '');
+    final initialAmountText =
+        existing == null ? '' : CurrencyUtils.plainAmount(existing.amountSource);
+    final amountController = TextEditingController(text: initialAmountText);
     String type = existing?.type ?? 'expense';
     String? selectedCategoryId = existing?.categoryId;
-    String? selectedAccountId = existing?.accountId;
+    // Preselect the account that will actually be saved, so the currency
+    // shown beside the amount is the one the row is stored in.
+    String? selectedAccountId = existing?.accountId ?? _accounts.firstOrNull?.id;
     DateTime selectedDate = existing?.transactionDate ?? DateTime.now();
+
+    // A transaction is denominated in its account's currency. An untouched
+    // edit keeps the row's own currency.
+    String currencyFor(String? accountId) {
+      if (existing != null && accountId == existing.accountId) return existing.currencyCode;
+      return _accounts.where((a) => a.id == accountId).firstOrNull?.currencyCode ??
+          existing?.currencyCode ??
+          _base;
+    }
 
     showModalBottomSheet(
       context: context,
@@ -606,7 +637,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                     hintText: '0.00',
                     hintStyle: GoogleFonts.poppins(color: WoColors.textLo, fontSize: 32),
                     border: InputBorder.none,
-                    prefixText: 'AED ',
+                    prefixText: '${currencyFor(selectedAccountId)} ',
                     prefixStyle: GoogleFonts.poppins(color: WoColors.textMid, fontSize: 20),
                   ),
                 ),
@@ -699,12 +730,23 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                         selectedAccountId = _accounts.first.id;
                       }
 
+                      // Store the amount in the account's currency and convert
+                      // it for the base figure. This used to write AED at face
+                      // value, which re-denominated any edited INR row. An
+                      // edit that leaves amount and account alone does not
+                      // touch the money columns at all.
+                      final code = currencyFor(selectedAccountId);
+                      final moneyChanged = existing == null ||
+                          amountController.text != initialAmountText ||
+                          code != existing.currencyCode;
+                      final amountBase = moneyChanged ? await _repo!.toBase(amount, code) : amount;
+
                       final transaction = TransactionsCompanion(
                         id: isEditing ? Value(existing.id) : Value(DateTime.now().millisecondsSinceEpoch.toString()),
                         description: Value(descController.text),
-                        amountSource: Value(amount),
-                        amountBase: Value(amount),
-                        currencyCode: const Value('AED'),
+                        amountSource: moneyChanged ? Value(amount) : const Value.absent(),
+                        amountBase: moneyChanged ? Value(amountBase) : const Value.absent(),
+                        currencyCode: moneyChanged ? Value(code) : const Value.absent(),
                         type: Value(type),
                         categoryId: Value(selectedCategoryId),
                         accountId: Value(selectedAccountId ?? _accounts.firstOrNull?.id ?? 'default'),

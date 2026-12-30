@@ -1,3 +1,4 @@
+import '../../../core/utils/currency_utils.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -129,7 +130,7 @@ class _ReconciliationScreenState extends State<ReconciliationScreen> {
         content: Text(
           'Link this import to your existing entry "${dup.description}" '
           '(${DateFormat('MMM d').format(dup.transactionDate)})? '
-          'The imported copy will be marked reconciled.',
+          'The imported copy will be excluded from balances and totals.',
           style: WoText.body(),
         ),
         actions: [
@@ -145,7 +146,10 @@ class _ReconciliationScreenState extends State<ReconciliationScreen> {
       ),
     );
     if (confirmed == true) {
-      await _repo!.linkTransactions(tx.id, dup.id);
+      final linked = await _repo!.linkTransactions(tx.id, dup.id);
+      if (!linked && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('These entries can no longer be linked. Refresh and review them.')));
+      }
       await _load();
     }
   }
@@ -428,6 +432,45 @@ class _ReconciliationScreenState extends State<ReconciliationScreen> {
     );
   }
 
+  Future<void> _splitLoanPayment(Transaction tx) async {
+    final loans = (await _repo!.getActiveLiabilities())
+        .where((l) => l.type != 'credit_card' && l.currencyCode == tx.currencyCode).toList();
+    if (!mounted) return;
+    if (loans.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Add a loan in this currency under Liabilities first.')));
+      return;
+    }
+    String selected = loans.first.id;
+    final controller = TextEditingController(text: tx.loanPrincipal?.toStringAsFixed(2));
+    String? error;
+    final result = await showDialog<bool>(context: context, builder: (dialogContext) =>
+      StatefulBuilder(builder: (context, update) => AlertDialog(
+        title: const Text('Split loan payment'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text('Payment: ${CurrencyUtils.format(tx.amountSource, tx.currencyCode)}. Enter principal from your loan statement; the remainder is interest.'),
+          DropdownButtonFormField<String>(initialValue: selected,
+            items: loans.map((l) => DropdownMenuItem(value: l.id, child: Text(l.name))).toList(),
+            onChanged: (value) { if (value != null) selected = value; }),
+          TextField(controller: controller, keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(labelText: 'Principal (${tx.currencyCode})', errorText: error)),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+          TextButton(onPressed: () async {
+            final principal = double.tryParse(controller.text);
+            if (principal == null) { update(() => error = 'Enter a valid principal amount.'); return; }
+            try {
+              await _repo!.recordLoanPaymentSplit(transactionId: tx.id, liabilityId: selected, principal: principal);
+              if (dialogContext.mounted) Navigator.pop(dialogContext, true);
+            } catch (e) { if (context.mounted) update(() => error = e.toString()); }
+          }, child: const Text('Save split')),
+        ],
+      )));
+    // Dialog exit animations may still reference the field; dispose after the frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
+    if (result == true && mounted) await _load();
+  }
+
   Widget _buildTile(Transaction tx, Account account) {
     final isExpense = tx.type == 'expense';
     return Container(
@@ -445,13 +488,13 @@ class _ReconciliationScreenState extends State<ReconciliationScreen> {
                     maxLines: 1, overflow: TextOverflow.ellipsis),
               ),
               Text(
-                '${isExpense ? "-" : "+"}${NumberFormat.currency(symbol: '${account.currencyCode} ', decimalDigits: 2).format(tx.amountBase)}',
+                '${isExpense ? "-" : "+"}${NumberFormat.currency(symbol: '${account.currencyCode} ', decimalDigits: 2).format(tx.amountSource)}',
                 style: WoText.num(color: isExpense ? WoColors.expense : WoColors.income),
               ),
             ],
           ),
           const SizedBox(height: 2),
-          Text(DateFormat('MMM d, yyyy').format(tx.transactionDate),
+          Text('${tx.txnClass == 'cc_payment' ? 'Card repayment · ' : ''}${DateFormat('MMM d, yyyy').format(tx.transactionDate)}',
               style: WoText.caption(color: WoColors.textLo)),
           const SizedBox(height: 10),
           Row(
@@ -473,6 +516,7 @@ class _ReconciliationScreenState extends State<ReconciliationScreen> {
               ),
             ],
           ),
+          if (isExpense) TextButton(onPressed: () => _splitLoanPayment(tx), child: const Text('Split loan principal / interest')),
         ],
       ),
     );

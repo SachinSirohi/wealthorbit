@@ -1597,6 +1597,17 @@ class $TransactionsTable extends Transactions
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _loanPrincipalMeta = const VerificationMeta(
+    'loanPrincipal',
+  );
+  @override
+  late final GeneratedColumn<double> loanPrincipal = GeneratedColumn<double>(
+    'loan_principal',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _transactionDateMeta = const VerificationMeta(
     'transactionDate',
   );
@@ -1666,6 +1677,7 @@ class $TransactionsTable extends Transactions
     toCurrency,
     txnClass,
     liabilityId,
+    loanPrincipal,
     transactionDate,
     sourceStatementId,
     isRecurring,
@@ -1808,6 +1820,15 @@ class $TransactionsTable extends Transactions
         ),
       );
     }
+    if (data.containsKey('loan_principal')) {
+      context.handle(
+        _loanPrincipalMeta,
+        loanPrincipal.isAcceptableOrUnknown(
+          data['loan_principal']!,
+          _loanPrincipalMeta,
+        ),
+      );
+    }
     if (data.containsKey('transaction_date')) {
       context.handle(
         _transactionDateMeta,
@@ -1916,6 +1937,10 @@ class $TransactionsTable extends Transactions
         DriftSqlType.string,
         data['${effectivePrefix}liability_id'],
       ),
+      loanPrincipal: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}loan_principal'],
+      ),
       transactionDate: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}transaction_date'],
@@ -1958,6 +1983,7 @@ class Transaction extends DataClass implements Insertable<Transaction> {
   final String? toCurrency;
   final String? txnClass;
   final String? liabilityId;
+  final double? loanPrincipal;
   final DateTime transactionDate;
   final String? sourceStatementId;
   final bool isRecurring;
@@ -1979,6 +2005,7 @@ class Transaction extends DataClass implements Insertable<Transaction> {
     this.toCurrency,
     this.txnClass,
     this.liabilityId,
+    this.loanPrincipal,
     required this.transactionDate,
     this.sourceStatementId,
     required this.isRecurring,
@@ -2018,6 +2045,9 @@ class Transaction extends DataClass implements Insertable<Transaction> {
     }
     if (!nullToAbsent || liabilityId != null) {
       map['liability_id'] = Variable<String>(liabilityId);
+    }
+    if (!nullToAbsent || loanPrincipal != null) {
+      map['loan_principal'] = Variable<double>(loanPrincipal);
     }
     map['transaction_date'] = Variable<DateTime>(transactionDate);
     if (!nullToAbsent || sourceStatementId != null) {
@@ -2062,6 +2092,9 @@ class Transaction extends DataClass implements Insertable<Transaction> {
       liabilityId: liabilityId == null && nullToAbsent
           ? const Value.absent()
           : Value(liabilityId),
+      loanPrincipal: loanPrincipal == null && nullToAbsent
+          ? const Value.absent()
+          : Value(loanPrincipal),
       transactionDate: Value(transactionDate),
       sourceStatementId: sourceStatementId == null && nullToAbsent
           ? const Value.absent()
@@ -2097,6 +2130,7 @@ class Transaction extends DataClass implements Insertable<Transaction> {
       toCurrency: serializer.fromJson<String?>(json['toCurrency']),
       txnClass: serializer.fromJson<String?>(json['txnClass']),
       liabilityId: serializer.fromJson<String?>(json['liabilityId']),
+      loanPrincipal: serializer.fromJson<double?>(json['loanPrincipal']),
       transactionDate: serializer.fromJson<DateTime>(json['transactionDate']),
       sourceStatementId: serializer.fromJson<String?>(
         json['sourceStatementId'],
@@ -2125,6 +2159,7 @@ class Transaction extends DataClass implements Insertable<Transaction> {
       'toCurrency': serializer.toJson<String?>(toCurrency),
       'txnClass': serializer.toJson<String?>(txnClass),
       'liabilityId': serializer.toJson<String?>(liabilityId),
+      'loanPrincipal': serializer.toJson<double?>(loanPrincipal),
       'transactionDate': serializer.toJson<DateTime>(transactionDate),
       'sourceStatementId': serializer.toJson<String?>(sourceStatementId),
       'isRecurring': serializer.toJson<bool>(isRecurring),
@@ -2149,6 +2184,7 @@ class Transaction extends DataClass implements Insertable<Transaction> {
     Value<String?> toCurrency = const Value.absent(),
     Value<String?> txnClass = const Value.absent(),
     Value<String?> liabilityId = const Value.absent(),
+    Value<double?> loanPrincipal = const Value.absent(),
     DateTime? transactionDate,
     Value<String?> sourceStatementId = const Value.absent(),
     bool? isRecurring,
@@ -2174,6 +2210,9 @@ class Transaction extends DataClass implements Insertable<Transaction> {
     toCurrency: toCurrency.present ? toCurrency.value : this.toCurrency,
     txnClass: txnClass.present ? txnClass.value : this.txnClass,
     liabilityId: liabilityId.present ? liabilityId.value : this.liabilityId,
+    loanPrincipal: loanPrincipal.present
+        ? loanPrincipal.value
+        : this.loanPrincipal,
     transactionDate: transactionDate ?? this.transactionDate,
     sourceStatementId: sourceStatementId.present
         ? sourceStatementId.value
@@ -2217,6 +2256,9 @@ class Transaction extends DataClass implements Insertable<Transaction> {
       liabilityId: data.liabilityId.present
           ? data.liabilityId.value
           : this.liabilityId,
+      loanPrincipal: data.loanPrincipal.present
+          ? data.loanPrincipal.value
+          : this.loanPrincipal,
       transactionDate: data.transactionDate.present
           ? data.transactionDate.value
           : this.transactionDate,
@@ -2249,6 +2291,7 @@ class Transaction extends DataClass implements Insertable<Transaction> {
           ..write('toCurrency: $toCurrency, ')
           ..write('txnClass: $txnClass, ')
           ..write('liabilityId: $liabilityId, ')
+          ..write('loanPrincipal: $loanPrincipal, ')
           ..write('transactionDate: $transactionDate, ')
           ..write('sourceStatementId: $sourceStatementId, ')
           ..write('isRecurring: $isRecurring, ')
@@ -2258,7 +2301,7 @@ class Transaction extends DataClass implements Insertable<Transaction> {
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     id,
     accountId,
     categoryId,
@@ -2275,11 +2318,12 @@ class Transaction extends DataClass implements Insertable<Transaction> {
     toCurrency,
     txnClass,
     liabilityId,
+    loanPrincipal,
     transactionDate,
     sourceStatementId,
     isRecurring,
     createdAt,
-  );
+  ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -2300,6 +2344,7 @@ class Transaction extends DataClass implements Insertable<Transaction> {
           other.toCurrency == this.toCurrency &&
           other.txnClass == this.txnClass &&
           other.liabilityId == this.liabilityId &&
+          other.loanPrincipal == this.loanPrincipal &&
           other.transactionDate == this.transactionDate &&
           other.sourceStatementId == this.sourceStatementId &&
           other.isRecurring == this.isRecurring &&
@@ -2323,6 +2368,7 @@ class TransactionsCompanion extends UpdateCompanion<Transaction> {
   final Value<String?> toCurrency;
   final Value<String?> txnClass;
   final Value<String?> liabilityId;
+  final Value<double?> loanPrincipal;
   final Value<DateTime> transactionDate;
   final Value<String?> sourceStatementId;
   final Value<bool> isRecurring;
@@ -2345,6 +2391,7 @@ class TransactionsCompanion extends UpdateCompanion<Transaction> {
     this.toCurrency = const Value.absent(),
     this.txnClass = const Value.absent(),
     this.liabilityId = const Value.absent(),
+    this.loanPrincipal = const Value.absent(),
     this.transactionDate = const Value.absent(),
     this.sourceStatementId = const Value.absent(),
     this.isRecurring = const Value.absent(),
@@ -2368,6 +2415,7 @@ class TransactionsCompanion extends UpdateCompanion<Transaction> {
     this.toCurrency = const Value.absent(),
     this.txnClass = const Value.absent(),
     this.liabilityId = const Value.absent(),
+    this.loanPrincipal = const Value.absent(),
     required DateTime transactionDate,
     this.sourceStatementId = const Value.absent(),
     this.isRecurring = const Value.absent(),
@@ -2398,6 +2446,7 @@ class TransactionsCompanion extends UpdateCompanion<Transaction> {
     Expression<String>? toCurrency,
     Expression<String>? txnClass,
     Expression<String>? liabilityId,
+    Expression<double>? loanPrincipal,
     Expression<DateTime>? transactionDate,
     Expression<String>? sourceStatementId,
     Expression<bool>? isRecurring,
@@ -2422,6 +2471,7 @@ class TransactionsCompanion extends UpdateCompanion<Transaction> {
       if (toCurrency != null) 'to_currency': toCurrency,
       if (txnClass != null) 'txn_class': txnClass,
       if (liabilityId != null) 'liability_id': liabilityId,
+      if (loanPrincipal != null) 'loan_principal': loanPrincipal,
       if (transactionDate != null) 'transaction_date': transactionDate,
       if (sourceStatementId != null) 'source_statement_id': sourceStatementId,
       if (isRecurring != null) 'is_recurring': isRecurring,
@@ -2447,6 +2497,7 @@ class TransactionsCompanion extends UpdateCompanion<Transaction> {
     Value<String?>? toCurrency,
     Value<String?>? txnClass,
     Value<String?>? liabilityId,
+    Value<double?>? loanPrincipal,
     Value<DateTime>? transactionDate,
     Value<String?>? sourceStatementId,
     Value<bool>? isRecurring,
@@ -2470,6 +2521,7 @@ class TransactionsCompanion extends UpdateCompanion<Transaction> {
       toCurrency: toCurrency ?? this.toCurrency,
       txnClass: txnClass ?? this.txnClass,
       liabilityId: liabilityId ?? this.liabilityId,
+      loanPrincipal: loanPrincipal ?? this.loanPrincipal,
       transactionDate: transactionDate ?? this.transactionDate,
       sourceStatementId: sourceStatementId ?? this.sourceStatementId,
       isRecurring: isRecurring ?? this.isRecurring,
@@ -2531,6 +2583,9 @@ class TransactionsCompanion extends UpdateCompanion<Transaction> {
     if (liabilityId.present) {
       map['liability_id'] = Variable<String>(liabilityId.value);
     }
+    if (loanPrincipal.present) {
+      map['loan_principal'] = Variable<double>(loanPrincipal.value);
+    }
     if (transactionDate.present) {
       map['transaction_date'] = Variable<DateTime>(transactionDate.value);
     }
@@ -2568,6 +2623,7 @@ class TransactionsCompanion extends UpdateCompanion<Transaction> {
           ..write('toCurrency: $toCurrency, ')
           ..write('txnClass: $txnClass, ')
           ..write('liabilityId: $liabilityId, ')
+          ..write('loanPrincipal: $loanPrincipal, ')
           ..write('transactionDate: $transactionDate, ')
           ..write('sourceStatementId: $sourceStatementId, ')
           ..write('isRecurring: $isRecurring, ')
@@ -12420,6 +12476,1274 @@ class CoachReportsCompanion extends UpdateCompanion<CoachReport> {
   }
 }
 
+class $FinanceMailJobsTable extends FinanceMailJobs
+    with TableInfo<$FinanceMailJobsTable, FinanceMailJob> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $FinanceMailJobsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _mailboxMeta = const VerificationMeta(
+    'mailbox',
+  );
+  @override
+  late final GeneratedColumn<String> mailbox = GeneratedColumn<String>(
+    'mailbox',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _folderMeta = const VerificationMeta('folder');
+  @override
+  late final GeneratedColumn<String> folder = GeneratedColumn<String>(
+    'folder',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _epochMeta = const VerificationMeta('epoch');
+  @override
+  late final GeneratedColumn<int> epoch = GeneratedColumn<int>(
+    'epoch',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _uidMeta = const VerificationMeta('uid');
+  @override
+  late final GeneratedColumn<int> uid = GeneratedColumn<int>(
+    'uid',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _subjectMeta = const VerificationMeta(
+    'subject',
+  );
+  @override
+  late final GeneratedColumn<String> subject = GeneratedColumn<String>(
+    'subject',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('Awaiting email download'),
+  );
+  static const VerificationMeta _senderMeta = const VerificationMeta('sender');
+  @override
+  late final GeneratedColumn<String> sender = GeneratedColumn<String>(
+    'sender',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _messageIdMeta = const VerificationMeta(
+    'messageId',
+  );
+  @override
+  late final GeneratedColumn<String> messageId = GeneratedColumn<String>(
+    'message_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _receivedAtMeta = const VerificationMeta(
+    'receivedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> receivedAt = GeneratedColumn<DateTime>(
+    'received_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('pending'),
+  );
+  static const VerificationMeta _attemptsMeta = const VerificationMeta(
+    'attempts',
+  );
+  @override
+  late final GeneratedColumn<int> attempts = GeneratedColumn<int>(
+    'attempts',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _retryAtMeta = const VerificationMeta(
+    'retryAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> retryAt = GeneratedColumn<DateTime>(
+    'retry_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _errorMeta = const VerificationMeta('error');
+  @override
+  late final GeneratedColumn<String> error = GeneratedColumn<String>(
+    'error',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _observationsMeta = const VerificationMeta(
+    'observations',
+  );
+  @override
+  late final GeneratedColumn<String> observations = GeneratedColumn<String>(
+    'observations',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    mailbox,
+    folder,
+    epoch,
+    uid,
+    subject,
+    sender,
+    messageId,
+    receivedAt,
+    status,
+    attempts,
+    retryAt,
+    error,
+    observations,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'finance_mail_jobs';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<FinanceMailJob> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('mailbox')) {
+      context.handle(
+        _mailboxMeta,
+        mailbox.isAcceptableOrUnknown(data['mailbox']!, _mailboxMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_mailboxMeta);
+    }
+    if (data.containsKey('folder')) {
+      context.handle(
+        _folderMeta,
+        folder.isAcceptableOrUnknown(data['folder']!, _folderMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_folderMeta);
+    }
+    if (data.containsKey('epoch')) {
+      context.handle(
+        _epochMeta,
+        epoch.isAcceptableOrUnknown(data['epoch']!, _epochMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_epochMeta);
+    }
+    if (data.containsKey('uid')) {
+      context.handle(
+        _uidMeta,
+        uid.isAcceptableOrUnknown(data['uid']!, _uidMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_uidMeta);
+    }
+    if (data.containsKey('subject')) {
+      context.handle(
+        _subjectMeta,
+        subject.isAcceptableOrUnknown(data['subject']!, _subjectMeta),
+      );
+    }
+    if (data.containsKey('sender')) {
+      context.handle(
+        _senderMeta,
+        sender.isAcceptableOrUnknown(data['sender']!, _senderMeta),
+      );
+    }
+    if (data.containsKey('message_id')) {
+      context.handle(
+        _messageIdMeta,
+        messageId.isAcceptableOrUnknown(data['message_id']!, _messageIdMeta),
+      );
+    }
+    if (data.containsKey('received_at')) {
+      context.handle(
+        _receivedAtMeta,
+        receivedAt.isAcceptableOrUnknown(data['received_at']!, _receivedAtMeta),
+      );
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    }
+    if (data.containsKey('attempts')) {
+      context.handle(
+        _attemptsMeta,
+        attempts.isAcceptableOrUnknown(data['attempts']!, _attemptsMeta),
+      );
+    }
+    if (data.containsKey('retry_at')) {
+      context.handle(
+        _retryAtMeta,
+        retryAt.isAcceptableOrUnknown(data['retry_at']!, _retryAtMeta),
+      );
+    }
+    if (data.containsKey('error')) {
+      context.handle(
+        _errorMeta,
+        error.isAcceptableOrUnknown(data['error']!, _errorMeta),
+      );
+    }
+    if (data.containsKey('observations')) {
+      context.handle(
+        _observationsMeta,
+        observations.isAcceptableOrUnknown(
+          data['observations']!,
+          _observationsMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  FinanceMailJob map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return FinanceMailJob(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      mailbox: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}mailbox'],
+      )!,
+      folder: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}folder'],
+      )!,
+      epoch: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}epoch'],
+      )!,
+      uid: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}uid'],
+      )!,
+      subject: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}subject'],
+      )!,
+      sender: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sender'],
+      )!,
+      messageId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}message_id'],
+      ),
+      receivedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}received_at'],
+      ),
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      attempts: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}attempts'],
+      )!,
+      retryAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}retry_at'],
+      ),
+      error: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}error'],
+      ),
+      observations: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}observations'],
+      ),
+    );
+  }
+
+  @override
+  $FinanceMailJobsTable createAlias(String alias) {
+    return $FinanceMailJobsTable(attachedDatabase, alias);
+  }
+}
+
+class FinanceMailJob extends DataClass implements Insertable<FinanceMailJob> {
+  final String id;
+  final String mailbox;
+  final String folder;
+  final int epoch;
+  final int uid;
+  final String subject;
+  final String sender;
+  final String? messageId;
+  final DateTime? receivedAt;
+  final String status;
+  final int attempts;
+  final DateTime? retryAt;
+  final String? error;
+  final String? observations;
+  const FinanceMailJob({
+    required this.id,
+    required this.mailbox,
+    required this.folder,
+    required this.epoch,
+    required this.uid,
+    required this.subject,
+    required this.sender,
+    this.messageId,
+    this.receivedAt,
+    required this.status,
+    required this.attempts,
+    this.retryAt,
+    this.error,
+    this.observations,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['mailbox'] = Variable<String>(mailbox);
+    map['folder'] = Variable<String>(folder);
+    map['epoch'] = Variable<int>(epoch);
+    map['uid'] = Variable<int>(uid);
+    map['subject'] = Variable<String>(subject);
+    map['sender'] = Variable<String>(sender);
+    if (!nullToAbsent || messageId != null) {
+      map['message_id'] = Variable<String>(messageId);
+    }
+    if (!nullToAbsent || receivedAt != null) {
+      map['received_at'] = Variable<DateTime>(receivedAt);
+    }
+    map['status'] = Variable<String>(status);
+    map['attempts'] = Variable<int>(attempts);
+    if (!nullToAbsent || retryAt != null) {
+      map['retry_at'] = Variable<DateTime>(retryAt);
+    }
+    if (!nullToAbsent || error != null) {
+      map['error'] = Variable<String>(error);
+    }
+    if (!nullToAbsent || observations != null) {
+      map['observations'] = Variable<String>(observations);
+    }
+    return map;
+  }
+
+  FinanceMailJobsCompanion toCompanion(bool nullToAbsent) {
+    return FinanceMailJobsCompanion(
+      id: Value(id),
+      mailbox: Value(mailbox),
+      folder: Value(folder),
+      epoch: Value(epoch),
+      uid: Value(uid),
+      subject: Value(subject),
+      sender: Value(sender),
+      messageId: messageId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(messageId),
+      receivedAt: receivedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(receivedAt),
+      status: Value(status),
+      attempts: Value(attempts),
+      retryAt: retryAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(retryAt),
+      error: error == null && nullToAbsent
+          ? const Value.absent()
+          : Value(error),
+      observations: observations == null && nullToAbsent
+          ? const Value.absent()
+          : Value(observations),
+    );
+  }
+
+  factory FinanceMailJob.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return FinanceMailJob(
+      id: serializer.fromJson<String>(json['id']),
+      mailbox: serializer.fromJson<String>(json['mailbox']),
+      folder: serializer.fromJson<String>(json['folder']),
+      epoch: serializer.fromJson<int>(json['epoch']),
+      uid: serializer.fromJson<int>(json['uid']),
+      subject: serializer.fromJson<String>(json['subject']),
+      sender: serializer.fromJson<String>(json['sender']),
+      messageId: serializer.fromJson<String?>(json['messageId']),
+      receivedAt: serializer.fromJson<DateTime?>(json['receivedAt']),
+      status: serializer.fromJson<String>(json['status']),
+      attempts: serializer.fromJson<int>(json['attempts']),
+      retryAt: serializer.fromJson<DateTime?>(json['retryAt']),
+      error: serializer.fromJson<String?>(json['error']),
+      observations: serializer.fromJson<String?>(json['observations']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'mailbox': serializer.toJson<String>(mailbox),
+      'folder': serializer.toJson<String>(folder),
+      'epoch': serializer.toJson<int>(epoch),
+      'uid': serializer.toJson<int>(uid),
+      'subject': serializer.toJson<String>(subject),
+      'sender': serializer.toJson<String>(sender),
+      'messageId': serializer.toJson<String?>(messageId),
+      'receivedAt': serializer.toJson<DateTime?>(receivedAt),
+      'status': serializer.toJson<String>(status),
+      'attempts': serializer.toJson<int>(attempts),
+      'retryAt': serializer.toJson<DateTime?>(retryAt),
+      'error': serializer.toJson<String?>(error),
+      'observations': serializer.toJson<String?>(observations),
+    };
+  }
+
+  FinanceMailJob copyWith({
+    String? id,
+    String? mailbox,
+    String? folder,
+    int? epoch,
+    int? uid,
+    String? subject,
+    String? sender,
+    Value<String?> messageId = const Value.absent(),
+    Value<DateTime?> receivedAt = const Value.absent(),
+    String? status,
+    int? attempts,
+    Value<DateTime?> retryAt = const Value.absent(),
+    Value<String?> error = const Value.absent(),
+    Value<String?> observations = const Value.absent(),
+  }) => FinanceMailJob(
+    id: id ?? this.id,
+    mailbox: mailbox ?? this.mailbox,
+    folder: folder ?? this.folder,
+    epoch: epoch ?? this.epoch,
+    uid: uid ?? this.uid,
+    subject: subject ?? this.subject,
+    sender: sender ?? this.sender,
+    messageId: messageId.present ? messageId.value : this.messageId,
+    receivedAt: receivedAt.present ? receivedAt.value : this.receivedAt,
+    status: status ?? this.status,
+    attempts: attempts ?? this.attempts,
+    retryAt: retryAt.present ? retryAt.value : this.retryAt,
+    error: error.present ? error.value : this.error,
+    observations: observations.present ? observations.value : this.observations,
+  );
+  FinanceMailJob copyWithCompanion(FinanceMailJobsCompanion data) {
+    return FinanceMailJob(
+      id: data.id.present ? data.id.value : this.id,
+      mailbox: data.mailbox.present ? data.mailbox.value : this.mailbox,
+      folder: data.folder.present ? data.folder.value : this.folder,
+      epoch: data.epoch.present ? data.epoch.value : this.epoch,
+      uid: data.uid.present ? data.uid.value : this.uid,
+      subject: data.subject.present ? data.subject.value : this.subject,
+      sender: data.sender.present ? data.sender.value : this.sender,
+      messageId: data.messageId.present ? data.messageId.value : this.messageId,
+      receivedAt: data.receivedAt.present
+          ? data.receivedAt.value
+          : this.receivedAt,
+      status: data.status.present ? data.status.value : this.status,
+      attempts: data.attempts.present ? data.attempts.value : this.attempts,
+      retryAt: data.retryAt.present ? data.retryAt.value : this.retryAt,
+      error: data.error.present ? data.error.value : this.error,
+      observations: data.observations.present
+          ? data.observations.value
+          : this.observations,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('FinanceMailJob(')
+          ..write('id: $id, ')
+          ..write('mailbox: $mailbox, ')
+          ..write('folder: $folder, ')
+          ..write('epoch: $epoch, ')
+          ..write('uid: $uid, ')
+          ..write('subject: $subject, ')
+          ..write('sender: $sender, ')
+          ..write('messageId: $messageId, ')
+          ..write('receivedAt: $receivedAt, ')
+          ..write('status: $status, ')
+          ..write('attempts: $attempts, ')
+          ..write('retryAt: $retryAt, ')
+          ..write('error: $error, ')
+          ..write('observations: $observations')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    mailbox,
+    folder,
+    epoch,
+    uid,
+    subject,
+    sender,
+    messageId,
+    receivedAt,
+    status,
+    attempts,
+    retryAt,
+    error,
+    observations,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is FinanceMailJob &&
+          other.id == this.id &&
+          other.mailbox == this.mailbox &&
+          other.folder == this.folder &&
+          other.epoch == this.epoch &&
+          other.uid == this.uid &&
+          other.subject == this.subject &&
+          other.sender == this.sender &&
+          other.messageId == this.messageId &&
+          other.receivedAt == this.receivedAt &&
+          other.status == this.status &&
+          other.attempts == this.attempts &&
+          other.retryAt == this.retryAt &&
+          other.error == this.error &&
+          other.observations == this.observations);
+}
+
+class FinanceMailJobsCompanion extends UpdateCompanion<FinanceMailJob> {
+  final Value<String> id;
+  final Value<String> mailbox;
+  final Value<String> folder;
+  final Value<int> epoch;
+  final Value<int> uid;
+  final Value<String> subject;
+  final Value<String> sender;
+  final Value<String?> messageId;
+  final Value<DateTime?> receivedAt;
+  final Value<String> status;
+  final Value<int> attempts;
+  final Value<DateTime?> retryAt;
+  final Value<String?> error;
+  final Value<String?> observations;
+  final Value<int> rowid;
+  const FinanceMailJobsCompanion({
+    this.id = const Value.absent(),
+    this.mailbox = const Value.absent(),
+    this.folder = const Value.absent(),
+    this.epoch = const Value.absent(),
+    this.uid = const Value.absent(),
+    this.subject = const Value.absent(),
+    this.sender = const Value.absent(),
+    this.messageId = const Value.absent(),
+    this.receivedAt = const Value.absent(),
+    this.status = const Value.absent(),
+    this.attempts = const Value.absent(),
+    this.retryAt = const Value.absent(),
+    this.error = const Value.absent(),
+    this.observations = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  FinanceMailJobsCompanion.insert({
+    required String id,
+    required String mailbox,
+    required String folder,
+    required int epoch,
+    required int uid,
+    this.subject = const Value.absent(),
+    this.sender = const Value.absent(),
+    this.messageId = const Value.absent(),
+    this.receivedAt = const Value.absent(),
+    this.status = const Value.absent(),
+    this.attempts = const Value.absent(),
+    this.retryAt = const Value.absent(),
+    this.error = const Value.absent(),
+    this.observations = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       mailbox = Value(mailbox),
+       folder = Value(folder),
+       epoch = Value(epoch),
+       uid = Value(uid);
+  static Insertable<FinanceMailJob> custom({
+    Expression<String>? id,
+    Expression<String>? mailbox,
+    Expression<String>? folder,
+    Expression<int>? epoch,
+    Expression<int>? uid,
+    Expression<String>? subject,
+    Expression<String>? sender,
+    Expression<String>? messageId,
+    Expression<DateTime>? receivedAt,
+    Expression<String>? status,
+    Expression<int>? attempts,
+    Expression<DateTime>? retryAt,
+    Expression<String>? error,
+    Expression<String>? observations,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (mailbox != null) 'mailbox': mailbox,
+      if (folder != null) 'folder': folder,
+      if (epoch != null) 'epoch': epoch,
+      if (uid != null) 'uid': uid,
+      if (subject != null) 'subject': subject,
+      if (sender != null) 'sender': sender,
+      if (messageId != null) 'message_id': messageId,
+      if (receivedAt != null) 'received_at': receivedAt,
+      if (status != null) 'status': status,
+      if (attempts != null) 'attempts': attempts,
+      if (retryAt != null) 'retry_at': retryAt,
+      if (error != null) 'error': error,
+      if (observations != null) 'observations': observations,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  FinanceMailJobsCompanion copyWith({
+    Value<String>? id,
+    Value<String>? mailbox,
+    Value<String>? folder,
+    Value<int>? epoch,
+    Value<int>? uid,
+    Value<String>? subject,
+    Value<String>? sender,
+    Value<String?>? messageId,
+    Value<DateTime?>? receivedAt,
+    Value<String>? status,
+    Value<int>? attempts,
+    Value<DateTime?>? retryAt,
+    Value<String?>? error,
+    Value<String?>? observations,
+    Value<int>? rowid,
+  }) {
+    return FinanceMailJobsCompanion(
+      id: id ?? this.id,
+      mailbox: mailbox ?? this.mailbox,
+      folder: folder ?? this.folder,
+      epoch: epoch ?? this.epoch,
+      uid: uid ?? this.uid,
+      subject: subject ?? this.subject,
+      sender: sender ?? this.sender,
+      messageId: messageId ?? this.messageId,
+      receivedAt: receivedAt ?? this.receivedAt,
+      status: status ?? this.status,
+      attempts: attempts ?? this.attempts,
+      retryAt: retryAt ?? this.retryAt,
+      error: error ?? this.error,
+      observations: observations ?? this.observations,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (mailbox.present) {
+      map['mailbox'] = Variable<String>(mailbox.value);
+    }
+    if (folder.present) {
+      map['folder'] = Variable<String>(folder.value);
+    }
+    if (epoch.present) {
+      map['epoch'] = Variable<int>(epoch.value);
+    }
+    if (uid.present) {
+      map['uid'] = Variable<int>(uid.value);
+    }
+    if (subject.present) {
+      map['subject'] = Variable<String>(subject.value);
+    }
+    if (sender.present) {
+      map['sender'] = Variable<String>(sender.value);
+    }
+    if (messageId.present) {
+      map['message_id'] = Variable<String>(messageId.value);
+    }
+    if (receivedAt.present) {
+      map['received_at'] = Variable<DateTime>(receivedAt.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (attempts.present) {
+      map['attempts'] = Variable<int>(attempts.value);
+    }
+    if (retryAt.present) {
+      map['retry_at'] = Variable<DateTime>(retryAt.value);
+    }
+    if (error.present) {
+      map['error'] = Variable<String>(error.value);
+    }
+    if (observations.present) {
+      map['observations'] = Variable<String>(observations.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('FinanceMailJobsCompanion(')
+          ..write('id: $id, ')
+          ..write('mailbox: $mailbox, ')
+          ..write('folder: $folder, ')
+          ..write('epoch: $epoch, ')
+          ..write('uid: $uid, ')
+          ..write('subject: $subject, ')
+          ..write('sender: $sender, ')
+          ..write('messageId: $messageId, ')
+          ..write('receivedAt: $receivedAt, ')
+          ..write('status: $status, ')
+          ..write('attempts: $attempts, ')
+          ..write('retryAt: $retryAt, ')
+          ..write('error: $error, ')
+          ..write('observations: $observations, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $FinanceObligationsTable extends FinanceObligations
+    with TableInfo<$FinanceObligationsTable, FinanceObligation> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $FinanceObligationsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _identityMeta = const VerificationMeta(
+    'identity',
+  );
+  @override
+  late final GeneratedColumn<String> identity = GeneratedColumn<String>(
+    'identity',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _payloadMeta = const VerificationMeta(
+    'payload',
+  );
+  @override
+  late final GeneratedColumn<String> payload = GeneratedColumn<String>(
+    'payload',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _observedAtMeta = const VerificationMeta(
+    'observedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> observedAt = GeneratedColumn<DateTime>(
+    'observed_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _userEditedMeta = const VerificationMeta(
+    'userEdited',
+  );
+  @override
+  late final GeneratedColumn<bool> userEdited = GeneratedColumn<bool>(
+    'user_edited',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("user_edited" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _transactionIdMeta = const VerificationMeta(
+    'transactionId',
+  );
+  @override
+  late final GeneratedColumn<String> transactionId = GeneratedColumn<String>(
+    'transaction_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    identity,
+    payload,
+    status,
+    observedAt,
+    userEdited,
+    transactionId,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'finance_obligations';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<FinanceObligation> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('identity')) {
+      context.handle(
+        _identityMeta,
+        identity.isAcceptableOrUnknown(data['identity']!, _identityMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_identityMeta);
+    }
+    if (data.containsKey('payload')) {
+      context.handle(
+        _payloadMeta,
+        payload.isAcceptableOrUnknown(data['payload']!, _payloadMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_payloadMeta);
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_statusMeta);
+    }
+    if (data.containsKey('observed_at')) {
+      context.handle(
+        _observedAtMeta,
+        observedAt.isAcceptableOrUnknown(data['observed_at']!, _observedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_observedAtMeta);
+    }
+    if (data.containsKey('user_edited')) {
+      context.handle(
+        _userEditedMeta,
+        userEdited.isAcceptableOrUnknown(data['user_edited']!, _userEditedMeta),
+      );
+    }
+    if (data.containsKey('transaction_id')) {
+      context.handle(
+        _transactionIdMeta,
+        transactionId.isAcceptableOrUnknown(
+          data['transaction_id']!,
+          _transactionIdMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  FinanceObligation map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return FinanceObligation(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      identity: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}identity'],
+      )!,
+      payload: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}payload'],
+      )!,
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      observedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}observed_at'],
+      )!,
+      userEdited: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}user_edited'],
+      )!,
+      transactionId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}transaction_id'],
+      ),
+    );
+  }
+
+  @override
+  $FinanceObligationsTable createAlias(String alias) {
+    return $FinanceObligationsTable(attachedDatabase, alias);
+  }
+}
+
+class FinanceObligation extends DataClass
+    implements Insertable<FinanceObligation> {
+  final String id;
+  final String identity;
+  final String payload;
+  final String status;
+  final DateTime observedAt;
+  final bool userEdited;
+  final String? transactionId;
+  const FinanceObligation({
+    required this.id,
+    required this.identity,
+    required this.payload,
+    required this.status,
+    required this.observedAt,
+    required this.userEdited,
+    this.transactionId,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['identity'] = Variable<String>(identity);
+    map['payload'] = Variable<String>(payload);
+    map['status'] = Variable<String>(status);
+    map['observed_at'] = Variable<DateTime>(observedAt);
+    map['user_edited'] = Variable<bool>(userEdited);
+    if (!nullToAbsent || transactionId != null) {
+      map['transaction_id'] = Variable<String>(transactionId);
+    }
+    return map;
+  }
+
+  FinanceObligationsCompanion toCompanion(bool nullToAbsent) {
+    return FinanceObligationsCompanion(
+      id: Value(id),
+      identity: Value(identity),
+      payload: Value(payload),
+      status: Value(status),
+      observedAt: Value(observedAt),
+      userEdited: Value(userEdited),
+      transactionId: transactionId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(transactionId),
+    );
+  }
+
+  factory FinanceObligation.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return FinanceObligation(
+      id: serializer.fromJson<String>(json['id']),
+      identity: serializer.fromJson<String>(json['identity']),
+      payload: serializer.fromJson<String>(json['payload']),
+      status: serializer.fromJson<String>(json['status']),
+      observedAt: serializer.fromJson<DateTime>(json['observedAt']),
+      userEdited: serializer.fromJson<bool>(json['userEdited']),
+      transactionId: serializer.fromJson<String?>(json['transactionId']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'identity': serializer.toJson<String>(identity),
+      'payload': serializer.toJson<String>(payload),
+      'status': serializer.toJson<String>(status),
+      'observedAt': serializer.toJson<DateTime>(observedAt),
+      'userEdited': serializer.toJson<bool>(userEdited),
+      'transactionId': serializer.toJson<String?>(transactionId),
+    };
+  }
+
+  FinanceObligation copyWith({
+    String? id,
+    String? identity,
+    String? payload,
+    String? status,
+    DateTime? observedAt,
+    bool? userEdited,
+    Value<String?> transactionId = const Value.absent(),
+  }) => FinanceObligation(
+    id: id ?? this.id,
+    identity: identity ?? this.identity,
+    payload: payload ?? this.payload,
+    status: status ?? this.status,
+    observedAt: observedAt ?? this.observedAt,
+    userEdited: userEdited ?? this.userEdited,
+    transactionId: transactionId.present
+        ? transactionId.value
+        : this.transactionId,
+  );
+  FinanceObligation copyWithCompanion(FinanceObligationsCompanion data) {
+    return FinanceObligation(
+      id: data.id.present ? data.id.value : this.id,
+      identity: data.identity.present ? data.identity.value : this.identity,
+      payload: data.payload.present ? data.payload.value : this.payload,
+      status: data.status.present ? data.status.value : this.status,
+      observedAt: data.observedAt.present
+          ? data.observedAt.value
+          : this.observedAt,
+      userEdited: data.userEdited.present
+          ? data.userEdited.value
+          : this.userEdited,
+      transactionId: data.transactionId.present
+          ? data.transactionId.value
+          : this.transactionId,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('FinanceObligation(')
+          ..write('id: $id, ')
+          ..write('identity: $identity, ')
+          ..write('payload: $payload, ')
+          ..write('status: $status, ')
+          ..write('observedAt: $observedAt, ')
+          ..write('userEdited: $userEdited, ')
+          ..write('transactionId: $transactionId')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    identity,
+    payload,
+    status,
+    observedAt,
+    userEdited,
+    transactionId,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is FinanceObligation &&
+          other.id == this.id &&
+          other.identity == this.identity &&
+          other.payload == this.payload &&
+          other.status == this.status &&
+          other.observedAt == this.observedAt &&
+          other.userEdited == this.userEdited &&
+          other.transactionId == this.transactionId);
+}
+
+class FinanceObligationsCompanion extends UpdateCompanion<FinanceObligation> {
+  final Value<String> id;
+  final Value<String> identity;
+  final Value<String> payload;
+  final Value<String> status;
+  final Value<DateTime> observedAt;
+  final Value<bool> userEdited;
+  final Value<String?> transactionId;
+  final Value<int> rowid;
+  const FinanceObligationsCompanion({
+    this.id = const Value.absent(),
+    this.identity = const Value.absent(),
+    this.payload = const Value.absent(),
+    this.status = const Value.absent(),
+    this.observedAt = const Value.absent(),
+    this.userEdited = const Value.absent(),
+    this.transactionId = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  FinanceObligationsCompanion.insert({
+    required String id,
+    required String identity,
+    required String payload,
+    required String status,
+    required DateTime observedAt,
+    this.userEdited = const Value.absent(),
+    this.transactionId = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       identity = Value(identity),
+       payload = Value(payload),
+       status = Value(status),
+       observedAt = Value(observedAt);
+  static Insertable<FinanceObligation> custom({
+    Expression<String>? id,
+    Expression<String>? identity,
+    Expression<String>? payload,
+    Expression<String>? status,
+    Expression<DateTime>? observedAt,
+    Expression<bool>? userEdited,
+    Expression<String>? transactionId,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (identity != null) 'identity': identity,
+      if (payload != null) 'payload': payload,
+      if (status != null) 'status': status,
+      if (observedAt != null) 'observed_at': observedAt,
+      if (userEdited != null) 'user_edited': userEdited,
+      if (transactionId != null) 'transaction_id': transactionId,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  FinanceObligationsCompanion copyWith({
+    Value<String>? id,
+    Value<String>? identity,
+    Value<String>? payload,
+    Value<String>? status,
+    Value<DateTime>? observedAt,
+    Value<bool>? userEdited,
+    Value<String?>? transactionId,
+    Value<int>? rowid,
+  }) {
+    return FinanceObligationsCompanion(
+      id: id ?? this.id,
+      identity: identity ?? this.identity,
+      payload: payload ?? this.payload,
+      status: status ?? this.status,
+      observedAt: observedAt ?? this.observedAt,
+      userEdited: userEdited ?? this.userEdited,
+      transactionId: transactionId ?? this.transactionId,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (identity.present) {
+      map['identity'] = Variable<String>(identity.value);
+    }
+    if (payload.present) {
+      map['payload'] = Variable<String>(payload.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (observedAt.present) {
+      map['observed_at'] = Variable<DateTime>(observedAt.value);
+    }
+    if (userEdited.present) {
+      map['user_edited'] = Variable<bool>(userEdited.value);
+    }
+    if (transactionId.present) {
+      map['transaction_id'] = Variable<String>(transactionId.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('FinanceObligationsCompanion(')
+          ..write('id: $id, ')
+          ..write('identity: $identity, ')
+          ..write('payload: $payload, ')
+          ..write('status: $status, ')
+          ..write('observedAt: $observedAt, ')
+          ..write('userEdited: $userEdited, ')
+          ..write('transactionId: $transactionId, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -12459,6 +13783,11 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     this,
   );
   late final $CoachReportsTable coachReports = $CoachReportsTable(this);
+  late final $FinanceMailJobsTable financeMailJobs = $FinanceMailJobsTable(
+    this,
+  );
+  late final $FinanceObligationsTable financeObligations =
+      $FinanceObligationsTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -12487,6 +13816,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     suggestedMatches,
     transferPatterns,
     coachReports,
+    financeMailJobs,
+    financeObligations,
   ];
 }
 
@@ -14837,6 +16168,7 @@ typedef $$TransactionsTableCreateCompanionBuilder =
       Value<String?> toCurrency,
       Value<String?> txnClass,
       Value<String?> liabilityId,
+      Value<double?> loanPrincipal,
       required DateTime transactionDate,
       Value<String?> sourceStatementId,
       Value<bool> isRecurring,
@@ -14861,6 +16193,7 @@ typedef $$TransactionsTableUpdateCompanionBuilder =
       Value<String?> toCurrency,
       Value<String?> txnClass,
       Value<String?> liabilityId,
+      Value<double?> loanPrincipal,
       Value<DateTime> transactionDate,
       Value<String?> sourceStatementId,
       Value<bool> isRecurring,
@@ -15001,6 +16334,11 @@ class $$TransactionsTableFilterComposer
 
   ColumnFilters<String> get liabilityId => $composableBuilder(
     column: $table.liabilityId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get loanPrincipal => $composableBuilder(
+    column: $table.loanPrincipal,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -15168,6 +16506,11 @@ class $$TransactionsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<double> get loanPrincipal => $composableBuilder(
+    column: $table.loanPrincipal,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get transactionDate => $composableBuilder(
     column: $table.transactionDate,
     builder: (column) => ColumnOrderings(column),
@@ -15320,6 +16663,11 @@ class $$TransactionsTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<double> get loanPrincipal => $composableBuilder(
+    column: $table.loanPrincipal,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<DateTime> get transactionDate => $composableBuilder(
     column: $table.transactionDate,
     builder: (column) => column,
@@ -15456,6 +16804,7 @@ class $$TransactionsTableTableManager
                 Value<String?> toCurrency = const Value.absent(),
                 Value<String?> txnClass = const Value.absent(),
                 Value<String?> liabilityId = const Value.absent(),
+                Value<double?> loanPrincipal = const Value.absent(),
                 Value<DateTime> transactionDate = const Value.absent(),
                 Value<String?> sourceStatementId = const Value.absent(),
                 Value<bool> isRecurring = const Value.absent(),
@@ -15478,6 +16827,7 @@ class $$TransactionsTableTableManager
                 toCurrency: toCurrency,
                 txnClass: txnClass,
                 liabilityId: liabilityId,
+                loanPrincipal: loanPrincipal,
                 transactionDate: transactionDate,
                 sourceStatementId: sourceStatementId,
                 isRecurring: isRecurring,
@@ -15502,6 +16852,7 @@ class $$TransactionsTableTableManager
                 Value<String?> toCurrency = const Value.absent(),
                 Value<String?> txnClass = const Value.absent(),
                 Value<String?> liabilityId = const Value.absent(),
+                Value<double?> loanPrincipal = const Value.absent(),
                 required DateTime transactionDate,
                 Value<String?> sourceStatementId = const Value.absent(),
                 Value<bool> isRecurring = const Value.absent(),
@@ -15524,6 +16875,7 @@ class $$TransactionsTableTableManager
                 toCurrency: toCurrency,
                 txnClass: txnClass,
                 liabilityId: liabilityId,
+                loanPrincipal: loanPrincipal,
                 transactionDate: transactionDate,
                 sourceStatementId: sourceStatementId,
                 isRecurring: isRecurring,
@@ -24136,6 +25488,644 @@ typedef $$CoachReportsTableProcessedTableManager =
       CoachReport,
       PrefetchHooks Function()
     >;
+typedef $$FinanceMailJobsTableCreateCompanionBuilder =
+    FinanceMailJobsCompanion Function({
+      required String id,
+      required String mailbox,
+      required String folder,
+      required int epoch,
+      required int uid,
+      Value<String> subject,
+      Value<String> sender,
+      Value<String?> messageId,
+      Value<DateTime?> receivedAt,
+      Value<String> status,
+      Value<int> attempts,
+      Value<DateTime?> retryAt,
+      Value<String?> error,
+      Value<String?> observations,
+      Value<int> rowid,
+    });
+typedef $$FinanceMailJobsTableUpdateCompanionBuilder =
+    FinanceMailJobsCompanion Function({
+      Value<String> id,
+      Value<String> mailbox,
+      Value<String> folder,
+      Value<int> epoch,
+      Value<int> uid,
+      Value<String> subject,
+      Value<String> sender,
+      Value<String?> messageId,
+      Value<DateTime?> receivedAt,
+      Value<String> status,
+      Value<int> attempts,
+      Value<DateTime?> retryAt,
+      Value<String?> error,
+      Value<String?> observations,
+      Value<int> rowid,
+    });
+
+class $$FinanceMailJobsTableFilterComposer
+    extends Composer<_$AppDatabase, $FinanceMailJobsTable> {
+  $$FinanceMailJobsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get mailbox => $composableBuilder(
+    column: $table.mailbox,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get folder => $composableBuilder(
+    column: $table.folder,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get epoch => $composableBuilder(
+    column: $table.epoch,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get uid => $composableBuilder(
+    column: $table.uid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get subject => $composableBuilder(
+    column: $table.subject,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sender => $composableBuilder(
+    column: $table.sender,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get messageId => $composableBuilder(
+    column: $table.messageId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get receivedAt => $composableBuilder(
+    column: $table.receivedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get attempts => $composableBuilder(
+    column: $table.attempts,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get retryAt => $composableBuilder(
+    column: $table.retryAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get error => $composableBuilder(
+    column: $table.error,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get observations => $composableBuilder(
+    column: $table.observations,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$FinanceMailJobsTableOrderingComposer
+    extends Composer<_$AppDatabase, $FinanceMailJobsTable> {
+  $$FinanceMailJobsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get mailbox => $composableBuilder(
+    column: $table.mailbox,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get folder => $composableBuilder(
+    column: $table.folder,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get epoch => $composableBuilder(
+    column: $table.epoch,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get uid => $composableBuilder(
+    column: $table.uid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get subject => $composableBuilder(
+    column: $table.subject,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sender => $composableBuilder(
+    column: $table.sender,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get messageId => $composableBuilder(
+    column: $table.messageId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get receivedAt => $composableBuilder(
+    column: $table.receivedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get attempts => $composableBuilder(
+    column: $table.attempts,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get retryAt => $composableBuilder(
+    column: $table.retryAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get error => $composableBuilder(
+    column: $table.error,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get observations => $composableBuilder(
+    column: $table.observations,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$FinanceMailJobsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $FinanceMailJobsTable> {
+  $$FinanceMailJobsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get mailbox =>
+      $composableBuilder(column: $table.mailbox, builder: (column) => column);
+
+  GeneratedColumn<String> get folder =>
+      $composableBuilder(column: $table.folder, builder: (column) => column);
+
+  GeneratedColumn<int> get epoch =>
+      $composableBuilder(column: $table.epoch, builder: (column) => column);
+
+  GeneratedColumn<int> get uid =>
+      $composableBuilder(column: $table.uid, builder: (column) => column);
+
+  GeneratedColumn<String> get subject =>
+      $composableBuilder(column: $table.subject, builder: (column) => column);
+
+  GeneratedColumn<String> get sender =>
+      $composableBuilder(column: $table.sender, builder: (column) => column);
+
+  GeneratedColumn<String> get messageId =>
+      $composableBuilder(column: $table.messageId, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get receivedAt => $composableBuilder(
+    column: $table.receivedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<int> get attempts =>
+      $composableBuilder(column: $table.attempts, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get retryAt =>
+      $composableBuilder(column: $table.retryAt, builder: (column) => column);
+
+  GeneratedColumn<String> get error =>
+      $composableBuilder(column: $table.error, builder: (column) => column);
+
+  GeneratedColumn<String> get observations => $composableBuilder(
+    column: $table.observations,
+    builder: (column) => column,
+  );
+}
+
+class $$FinanceMailJobsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $FinanceMailJobsTable,
+          FinanceMailJob,
+          $$FinanceMailJobsTableFilterComposer,
+          $$FinanceMailJobsTableOrderingComposer,
+          $$FinanceMailJobsTableAnnotationComposer,
+          $$FinanceMailJobsTableCreateCompanionBuilder,
+          $$FinanceMailJobsTableUpdateCompanionBuilder,
+          (
+            FinanceMailJob,
+            BaseReferences<
+              _$AppDatabase,
+              $FinanceMailJobsTable,
+              FinanceMailJob
+            >,
+          ),
+          FinanceMailJob,
+          PrefetchHooks Function()
+        > {
+  $$FinanceMailJobsTableTableManager(
+    _$AppDatabase db,
+    $FinanceMailJobsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$FinanceMailJobsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$FinanceMailJobsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$FinanceMailJobsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> mailbox = const Value.absent(),
+                Value<String> folder = const Value.absent(),
+                Value<int> epoch = const Value.absent(),
+                Value<int> uid = const Value.absent(),
+                Value<String> subject = const Value.absent(),
+                Value<String> sender = const Value.absent(),
+                Value<String?> messageId = const Value.absent(),
+                Value<DateTime?> receivedAt = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<int> attempts = const Value.absent(),
+                Value<DateTime?> retryAt = const Value.absent(),
+                Value<String?> error = const Value.absent(),
+                Value<String?> observations = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => FinanceMailJobsCompanion(
+                id: id,
+                mailbox: mailbox,
+                folder: folder,
+                epoch: epoch,
+                uid: uid,
+                subject: subject,
+                sender: sender,
+                messageId: messageId,
+                receivedAt: receivedAt,
+                status: status,
+                attempts: attempts,
+                retryAt: retryAt,
+                error: error,
+                observations: observations,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String mailbox,
+                required String folder,
+                required int epoch,
+                required int uid,
+                Value<String> subject = const Value.absent(),
+                Value<String> sender = const Value.absent(),
+                Value<String?> messageId = const Value.absent(),
+                Value<DateTime?> receivedAt = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<int> attempts = const Value.absent(),
+                Value<DateTime?> retryAt = const Value.absent(),
+                Value<String?> error = const Value.absent(),
+                Value<String?> observations = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => FinanceMailJobsCompanion.insert(
+                id: id,
+                mailbox: mailbox,
+                folder: folder,
+                epoch: epoch,
+                uid: uid,
+                subject: subject,
+                sender: sender,
+                messageId: messageId,
+                receivedAt: receivedAt,
+                status: status,
+                attempts: attempts,
+                retryAt: retryAt,
+                error: error,
+                observations: observations,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$FinanceMailJobsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $FinanceMailJobsTable,
+      FinanceMailJob,
+      $$FinanceMailJobsTableFilterComposer,
+      $$FinanceMailJobsTableOrderingComposer,
+      $$FinanceMailJobsTableAnnotationComposer,
+      $$FinanceMailJobsTableCreateCompanionBuilder,
+      $$FinanceMailJobsTableUpdateCompanionBuilder,
+      (
+        FinanceMailJob,
+        BaseReferences<_$AppDatabase, $FinanceMailJobsTable, FinanceMailJob>,
+      ),
+      FinanceMailJob,
+      PrefetchHooks Function()
+    >;
+typedef $$FinanceObligationsTableCreateCompanionBuilder =
+    FinanceObligationsCompanion Function({
+      required String id,
+      required String identity,
+      required String payload,
+      required String status,
+      required DateTime observedAt,
+      Value<bool> userEdited,
+      Value<String?> transactionId,
+      Value<int> rowid,
+    });
+typedef $$FinanceObligationsTableUpdateCompanionBuilder =
+    FinanceObligationsCompanion Function({
+      Value<String> id,
+      Value<String> identity,
+      Value<String> payload,
+      Value<String> status,
+      Value<DateTime> observedAt,
+      Value<bool> userEdited,
+      Value<String?> transactionId,
+      Value<int> rowid,
+    });
+
+class $$FinanceObligationsTableFilterComposer
+    extends Composer<_$AppDatabase, $FinanceObligationsTable> {
+  $$FinanceObligationsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get identity => $composableBuilder(
+    column: $table.identity,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get payload => $composableBuilder(
+    column: $table.payload,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get observedAt => $composableBuilder(
+    column: $table.observedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get userEdited => $composableBuilder(
+    column: $table.userEdited,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get transactionId => $composableBuilder(
+    column: $table.transactionId,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$FinanceObligationsTableOrderingComposer
+    extends Composer<_$AppDatabase, $FinanceObligationsTable> {
+  $$FinanceObligationsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get identity => $composableBuilder(
+    column: $table.identity,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get payload => $composableBuilder(
+    column: $table.payload,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get observedAt => $composableBuilder(
+    column: $table.observedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get userEdited => $composableBuilder(
+    column: $table.userEdited,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get transactionId => $composableBuilder(
+    column: $table.transactionId,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$FinanceObligationsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $FinanceObligationsTable> {
+  $$FinanceObligationsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get identity =>
+      $composableBuilder(column: $table.identity, builder: (column) => column);
+
+  GeneratedColumn<String> get payload =>
+      $composableBuilder(column: $table.payload, builder: (column) => column);
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get observedAt => $composableBuilder(
+    column: $table.observedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get userEdited => $composableBuilder(
+    column: $table.userEdited,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get transactionId => $composableBuilder(
+    column: $table.transactionId,
+    builder: (column) => column,
+  );
+}
+
+class $$FinanceObligationsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $FinanceObligationsTable,
+          FinanceObligation,
+          $$FinanceObligationsTableFilterComposer,
+          $$FinanceObligationsTableOrderingComposer,
+          $$FinanceObligationsTableAnnotationComposer,
+          $$FinanceObligationsTableCreateCompanionBuilder,
+          $$FinanceObligationsTableUpdateCompanionBuilder,
+          (
+            FinanceObligation,
+            BaseReferences<
+              _$AppDatabase,
+              $FinanceObligationsTable,
+              FinanceObligation
+            >,
+          ),
+          FinanceObligation,
+          PrefetchHooks Function()
+        > {
+  $$FinanceObligationsTableTableManager(
+    _$AppDatabase db,
+    $FinanceObligationsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$FinanceObligationsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$FinanceObligationsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$FinanceObligationsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> identity = const Value.absent(),
+                Value<String> payload = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<DateTime> observedAt = const Value.absent(),
+                Value<bool> userEdited = const Value.absent(),
+                Value<String?> transactionId = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => FinanceObligationsCompanion(
+                id: id,
+                identity: identity,
+                payload: payload,
+                status: status,
+                observedAt: observedAt,
+                userEdited: userEdited,
+                transactionId: transactionId,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String identity,
+                required String payload,
+                required String status,
+                required DateTime observedAt,
+                Value<bool> userEdited = const Value.absent(),
+                Value<String?> transactionId = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => FinanceObligationsCompanion.insert(
+                id: id,
+                identity: identity,
+                payload: payload,
+                status: status,
+                observedAt: observedAt,
+                userEdited: userEdited,
+                transactionId: transactionId,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$FinanceObligationsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $FinanceObligationsTable,
+      FinanceObligation,
+      $$FinanceObligationsTableFilterComposer,
+      $$FinanceObligationsTableOrderingComposer,
+      $$FinanceObligationsTableAnnotationComposer,
+      $$FinanceObligationsTableCreateCompanionBuilder,
+      $$FinanceObligationsTableUpdateCompanionBuilder,
+      (
+        FinanceObligation,
+        BaseReferences<
+          _$AppDatabase,
+          $FinanceObligationsTable,
+          FinanceObligation
+        >,
+      ),
+      FinanceObligation,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -24186,4 +26176,8 @@ class $AppDatabaseManager {
       $$TransferPatternsTableTableManager(_db, _db.transferPatterns);
   $$CoachReportsTableTableManager get coachReports =>
       $$CoachReportsTableTableManager(_db, _db.coachReports);
+  $$FinanceMailJobsTableTableManager get financeMailJobs =>
+      $$FinanceMailJobsTableTableManager(_db, _db.financeMailJobs);
+  $$FinanceObligationsTableTableManager get financeObligations =>
+      $$FinanceObligationsTableTableManager(_db, _db.financeObligations);
 }

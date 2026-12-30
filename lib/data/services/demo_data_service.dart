@@ -82,7 +82,8 @@ class DemoDataService {
     // Own-account transfer + CC bill payment
     await repo.createTransfer(
         fromAccountId: 'demo_enbd', toAccountId: 'demo_hdfc',
-        amount: 5000, date: DateTime(now.year, now.month, 2), note: 'Family remittance');
+        amount: 5000, toAmount: 113400, // AED → INR needs the received figure
+        date: DateTime(now.year, now.month, 2), note: 'Family remittance');
     await repo.payCreditCardBill(
         fromAccountId: 'demo_hdfc', creditCardAccountId: 'demo_hdfc_cc',
         amount: 38000, date: DateTime(now.year, now.month - 1, 27));
@@ -193,7 +194,11 @@ class DemoDataService {
     await src('demo_src4', 'statements@kotak.bank.in', 'Kotak Mahindra Bank', 'demo_kotak');
 
     // ── Net-worth trend (8 months, rising) ──────────────────────────────
-    const series = <double>[2310000, 2335000, 2348000, 2371000, 2390000, 2412000, 2446000, 2480000];
+    // Ends at what this dataset's own assets and loans add up to (about
+    // AED 1.39M at the fixed demo rates). The current month's point is replaced
+    // by the computed figure on first open, so a series that disagreed with it
+    // would end in a cliff.
+    const series = <double>[1296000, 1309000, 1321000, 1338000, 1352000, 1366000, 1381000, 1394000];
     for (int i = 0; i < series.length; i++) {
       final d = DateTime(now.year, now.month - (series.length - 1 - i), 3);
       await repo.insertNetWorthSnapshot(NetWorthSnapshotsCompanion.insert(

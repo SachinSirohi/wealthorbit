@@ -1,11 +1,14 @@
 import 'dart:convert';
+import 'package:cryptography/cryptography.dart';
+import '../../core/statement_document.dart';
+import 'document_extraction_service.dart';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
-import '../../core/amount_sanity.dart';
+import '../../core/statement_validation.dart';
+import '../../core/transaction_semantics.dart';
 import '../../core/statement_date.dart';
-import '../../core/statement_kind.dart';
 import '../../core/savings_space.dart';
 import '../database/database.dart';
 import '../repositories/app_repository.dart';
@@ -31,16 +34,23 @@ String? mapCategoryHint(String? hint) {
 /// Brokers/demat senders whose statements carry HOLDINGS, not transactions.
 bool isBrokerageSender(String text) {
   final s = text.toLowerCase();
-  return RegExp(r'zerodha|groww|upstox|angelone|angel one|5paisa|icicidirect|hdfcsec|kotaksecurities|cdsl|nsdl|kfintech|cams(online|nps)?|npscra|protean|\bnps\b|\bdemat\b|reportsmailer')
-      .hasMatch(s);
+  return RegExp(
+    r'zerodha|groww|upstox|angelone|angel one|5paisa|icicidirect|hdfcsec|kotaksecurities|cdsl|nsdl|kfintech|cams(online|nps)?|npscra|protean|\bnps\b|\bdemat\b|reportsmailer',
+  ).hasMatch(s);
 }
 
 /// Keyword fallback for income classification when the AI gives no hint.
 String? incomeCategoryFromText(String text) {
   final s = text.toLowerCase();
-  if (RegExp(r'salar|payroll|sal cr|wages|stipend').hasMatch(s)) return 'cat_salary';
-  if (RegExp(r'interest|int\.cr|int cr|dividend').hasMatch(s)) return 'cat_interest';
-  if (RegExp(r'refund|reversal|cashback|chargeback').hasMatch(s)) return 'cat_refund';
+  if (RegExp(r'salar|payroll|sal cr|wages|stipend').hasMatch(s)) {
+    return 'cat_salary';
+  }
+  if (RegExp(r'interest|int\.cr|int cr|dividend').hasMatch(s)) {
+    return 'cat_interest';
+  }
+  if (RegExp(r'refund|reversal|cashback|chargeback').hasMatch(s)) {
+    return 'cat_refund';
+  }
   if (RegExp(r'\brent\b').hasMatch(s)) return 'cat_rent_income';
   return null;
 }
@@ -60,7 +70,9 @@ class StatementProcessor {
       return 'Add an AI API key in Settings to extract statements.';
     }
     final ok = await GeminiService.initialize();
-    return ok ? null : 'Could not initialize AI. Check your API key and connection.';
+    return ok
+        ? null
+        : 'Could not initialize AI. Check your API key and connection.';
   }
 
   /// Open a statement PDF, trying passwords the user has already saved for
@@ -85,7 +97,10 @@ class StatementProcessor {
           .toList();
       for (final candidate in candidates) {
         try {
-          final text = await PdfExtractionService.extractText(bytes, password: candidate);
+          final text = await PdfExtractionService.extractText(
+            bytes,
+            password: candidate,
+          );
           debugPrint('🔑 Opened with a password saved for another source');
           if (sourceId != null || senderEmail != null) {
             await SecureVault.setPdfPasswordForSource(
@@ -109,6 +124,11 @@ class StatementProcessor {
   /// Returns a [StatementImportResult]. A result with `imported == 0` always
   /// carries an `emptyReason` — callers must surface it instead of recording
   /// the statement as a silent success.
+  static Future<String> documentFingerprint(Uint8List bytes) async =>
+      (await Sha256().hash(
+        bytes,
+      )).bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+
   Future<StatementImportResult> processPdf({
     required Uint8List bytes,
     required String accountId,
@@ -117,9 +137,12 @@ class StatementProcessor {
     String? sourceId,
     String? senderEmail,
     DateTime? statementDate,
+    DateTime? deadline,
+    void Function(String)? onProgress,
   }) async {
-    // ignore: parameter_assignments — re-pointed below once the document
-    // tells us which account it actually belongs to.
+    final fingerprint = await documentFingerprint(bytes);
+    // Content identity prevents different attachments/emails from superseding one another.
+    final documentId = 'document_${accountId}_$fingerprint';
     final text = await _extractText(
       bytes: bytes,
       password: pdfPassword,
@@ -128,271 +151,244 @@ class StatementProcessor {
     );
     if (text == null || text.trim().isEmpty) {
       return const StatementImportResult(
-        emptyReason: 'The PDF opened but contained no extractable text '
-            '(it is probably a scanned image).',
+        emptyReason:
+            'The PDF has no readable text. A scanned document needs OCR or a text-based statement.',
       );
     }
-
-    // The account's own currency is the authoritative reporting currency
-    // (an HDFC statement is ₹ even if the AI guesses otherwise). amountBase
-    // is the value converted into the user's base currency for aggregates.
-    // What the document IS decides where it goes. A card statement aimed at
-    // a bank account turns every repayment into income; a bank statement
-    // aimed at a card account gets its balance stored as debt.
-    final kind = StatementKindDetector.detect(text);
-    var targetAccountId = accountId;
-    if (kind != null) {
-      targetAccountId = await repository.resolveAccountForStatementKind(
-        accountId: accountId,
-        isCardStatement: kind == StatementKind.creditCard,
-      );
-      if (targetAccountId != accountId) {
-        debugPrint('🔀 ${kind == StatementKind.creditCard ? "Card" : "Bank"} '
-            'statement re-routed to its matching account');
-      }
-    }
-    accountId = targetAccountId;
-
     final account = await repository.getAccount(accountId);
-    final currency = account?.currencyCode ?? 'AED';
-    final isCardAccount = account?.type == 'credit_card';
-    final rateToBase = (await repository.getCurrency(currency))?.rateToBase ?? 1.0;
-
-    // Keep a sample of the extracted text, as the brokerage path does. Bank
-    // statements carry balances the app does not model yet — fixed deposits,
-    // savings pots — and those need designing against a real document.
     await _sampleStatementText(account?.name ?? accountId, text);
+    final document = await DocumentExtractionService(repository).extract(
+      text,
+      documentId: documentId,
+      deadline: deadline,
+      onProgress: onProgress,
+    );
+    if (document.skipped) {
+      return StatementImportResult(skipped: true, emptyReason: document.reason);
+    }
+    return importDocument(
+      document,
+      accountId: accountId,
+      documentId: documentId,
+      parentStatementId: statementId,
+    );
+  }
 
-    final parsed =
-        await GeminiService.parseStatementText(text, isCreditCard: isCardAccount);
-    final closingBalance = GeminiService.lastClosingBalance;
-    if (parsed.isEmpty) {
+  /// Public, I/O-free extraction boundary for tests and validated document observations.
+  Future<StatementImportResult> importDocument(
+    StatementDocument document, {
+    required String accountId,
+    required String documentId,
+    String? parentStatementId,
+  }) async {
+    if (document.sections.isEmpty) {
       return const StatementImportResult(
-        emptyReason: 'The AI read the statement but found no transactions in it.',
+        emptyReason: 'No readable account sections were found.',
       );
     }
-
-    // CURRENCY GUARD: the destination account decides how every amount is
-    // labelled and converted, so importing an INR statement into an AED
-    // account silently multiplies every figure by the AED rate. When the
-    // statement plainly reports another currency, refuse rather than write
-    // mislabelled rows — the fix is to map the sender to the right account.
-    final reported = _dominantCurrency(parsed);
-    if (reported != null && reported != currency) {
-      return StatementImportResult(
-        emptyReason: 'This statement is in $reported but '
-            '"${account?.name ?? accountId}" is a $currency account. '
-            'Map this sender to the correct account, then retry.',
+    // Validate all sections before creating accounts or replacing previous data.
+    for (final section in document.sections) {
+      final error = validateStatementRows(
+        section.transactions,
+        currency: section.currency,
+        isCard: section.isCard,
+        opening: section.activityProvided ? section.opening : null,
+        closing: section.closing,
+        closingDate: section.asOf,
       );
+      if (error != null) throw FormatException(error);
     }
-
-    // Re-reading a statement must REPLACE what it produced last time. Ids
-    // are content-derived including the date, so a corrected date yields a
-    // new id that matches nothing and would be inserted beside the wrong
-    // row. Done only now that parsing has succeeded, so a failed extraction
-    // never costs the data already on file.
-    if (statementId != null) {
-      final superseded =
-          await repository.supersedeStatementTransactions(statementId);
-      if (superseded > 0) {
-        debugPrint('♻️ Superseded $superseded row(s) from a previous read');
-      }
-    }
-
-    int count = 0;
-    int skippedDupes = 0;
-    int skippedAbsurd = 0;
-    int skippedUndated = 0;
-    // A statement covers the period BEFORE the email that carried it, so its
-    // own date is a far better guess for an unreadable line than today.
-    final fallbackDate = statementDate == null
-        ? null
-        : DateTime(statementDate.year, statementDate.month - 1, 15);
-    // Peer set for the outlier guard: EXPENSES only. A salary credit or a
-    // full card-bill payment legitimately dwarfs every purchase around it,
-    // and comparing it against those peers threw away the real row.
-    final peerAmounts = parsed
-        .where((tx) => (tx['type'] ?? 'expense').toString() == 'expense')
-        .map((tx) => (tx['amount'] as num?)?.toDouble() ?? 0)
-        .where((a) => a > 0)
-        .toList();
-
-    for (final tx in parsed) {
-      final amount = (tx['amount'] as num?)?.toDouble() ?? 0;
-      if (amount <= 0) continue;
-      // Normalise to the two types the ledger understands. The model
-      // occasionally answers "refund" or "credit", and such rows matched
-      // neither the income nor the expense filter — so they sat in the
-      // database contributing to nothing at all.
-      final type = _normalizeType(tx['type']);
-
-      // A date that cannot be read must NOT become today. Doing so collapsed
-      // years of history onto the current month. Fall back to the period the
-      // statement covers, and if even that is unknown, skip the row and say
-      // so rather than filing it under a date we invented.
-      final date = StatementDate.parse((tx['date'] ?? '').toString()) ?? fallbackDate;
-      if (date == null) {
-        skippedUndated++;
-        continue;
-      }
-      final description = (tx['description'] ?? '').toString();
-      final merchant = tx['merchant'] as String?;
-      // On a CREDIT CARD, a credit is a repayment, not income — money you
-      // sent the card, not money you earned. The extractor cannot know
-      // this: on the statement it is simply a positive number, so it comes
-      // back typed "income" and inflates earnings by the whole card bill
-      // every month. The account type is the missing piece, and inverting
-      // the test is what makes it reliable: on a card, a credit is a
-      // PAYMENT unless it is plainly a refund.
-      var txnClass = (tx['txn_class'] ?? '').toString();
-      if (isCardAccount && type == 'income') {
-        txnClass = _looksLikeRefund(description) ? 'refund' : 'cc_payment';
-      }
-
-      // Large-but-real rows (income, card payments, investment funding) are
-      // exempt from the peer-outlier test; the absolute ceiling still applies.
-      final exemptFromPeers = type == 'income' ||
-          txnClass == 'cc_payment' ||
-          txnClass == 'own_transfer' ||
-          txnClass == 'investment';
-
-      if (!AmountSanity.isPlausible(amount, currency) ||
-          (!exemptFromPeers &&
-              AmountSanity.isOutlierVsPeers(amount, peerAmounts,
-                  currencyCode: currency))) {
-        skippedAbsurd++;
-        debugPrint(
-            '🛑 Skipped absurd amount $amount $currency · ${description.length > 40 ? description.substring(0, 40) : description}');
-        continue;
-      }
-
-      // DEDUPE: never import the same transaction twice (re-synced or
-      // overlapping statements are skipped silently).
-      if (await repository.transactionExists(
-          accountId: accountId,
-          amountSource: amount,
-          date: date,
-          type: type,
-          description: description)) {
-        skippedDupes++;
-        continue;
-      }
-
-      // Money moved into or out of a savings pot at the same bank is not
-      // spending or income — the user still has it. Route it to an account
-      // standing for the pot, so a fixed deposit shows up as the balance it
-      // is instead of vanishing the moment it is funded.
-      final potMove = SavingsSpace.detect(description);
-      if (potMove != null && account != null) {
-        final pot = await repository.ensureSavingsPotAccount(
-          bankName: account.name,
-          pot: potMove.pot,
-          currencyCode: currency,
+    return repository.atomicImport(() async {
+      final accounts = <String, Account>{};
+      final primary = document.sections.where((s) => !s.isSpace).firstOrNull;
+      for (final section in document.sections) {
+        accounts[section.key] = await repository.resolveDocumentAccount(
+          mappedAccountId: accountId,
+          name: section.name,
+          kind: section.kind,
+          currency: section.currency,
+          reference: section.reference,
+          primary: section == primary,
         );
-        if (pot.id != accountId) {
+      }
+      await repository.supersedeStatementTransactions(documentId);
+      int count = 0, duplicates = 0, balances = 0;
+      for (final section in document.sections) {
+        final account = accounts[section.key]!;
+        final rate = (await repository.getCurrency(
+          section.currency,
+        ))!.rateToBase;
+        final occurrences = <String, int>{};
+        for (final tx in section.transactions) {
+          final date = StatementDate.parse('${tx['date']}')!;
+          final amount = (tx['amount'] as num).toDouble();
+          final description = '${tx['description'] ?? ''}';
+          var type = '${tx['type']}';
+          final hint = '${tx['category_hint'] ?? ''}';
+          final potMove = SavingsSpace.detect(description);
+          final interest =
+              RegExp(
+                r'\binterest\b|\bprofit\b',
+                caseSensitive: false,
+              ).hasMatch(description) ||
+              hint == 'interest';
+          final refund =
+              TransactionSemantics.isRefund(description) ||
+              _looksLikeRefund(description) ||
+              hint == 'refund';
+          String txnClass = GeminiService.classifyTransaction(
+            description,
+            type,
+          );
+          if (section.isCard && type == 'income') {
+            txnClass = refund ? 'refund' : 'cc_payment';
+          } else if (!section.isCard &&
+              TransactionSemantics.isBankCardPayment(description)) {
+            // Narrations such as "CC 000... Autopay SI-TAD" are explicit
+            // bank-side card payments. Older model output sometimes reversed
+            // their direction; keep future imports out of income.
+            type = 'expense';
+            txnClass = 'cc_payment';
+          } else if (refund && type == 'income') {
+            txnClass = 'refund';
+          } else if ((interest || hint == 'salary') && type == 'income') {
+            txnClass = 'income';
+          } else if (potMove != null ||
+              (section.isSpace &&
+                  ['other', 'savings', ''].contains(hint) &&
+                  !RegExp(
+                    r'fee|charge',
+                    caseSensitive: false,
+                  ).hasMatch(description)) ||
+              hint == 'savings') {
+            txnClass = 'own_transfer';
+          }
+          final identity = statementLineId(
+            accountId: account.id,
+            date: date,
+            amount: amount,
+            type: type,
+            description: description,
+          );
+          final occurrence = (occurrences[identity] ?? 0) + 1;
+          occurrences[identity] = occurrence;
+          if (await repository.transactionExists(
+            accountId: account.id,
+            amountSource: amount,
+            date: date,
+            type: type,
+            description: description,
+            occurrence: occurrence,
+          )) {
+            duplicates++;
+            continue;
+          }
+          String from = account.id;
+          String? to;
+          // If the other account's row is printed, keep both observations and
+          // let reconciliation link them. Otherwise model the evidenced pot movement.
+          if (potMove != null && !section.isSpace) {
+            final matches = document.sections
+                .where(
+                  (s) =>
+                      s.isSpace &&
+                      s.currency == section.currency &&
+                      s.name.toLowerCase() == potMove.pot.toLowerCase(),
+                )
+                .toList();
+            final printed =
+                matches.length == 1 &&
+                matches.single.transactions.any(
+                  (r) =>
+                      r['type'] != type &&
+                      (r['amount'] as num).toDouble() == amount &&
+                      r['date'] == tx['date'],
+                );
+            if (!printed && matches.length <= 1) {
+              final pot = matches.isNotEmpty
+                  ? accounts[matches.single.key]!
+                  : await repository.ensureSavingsPotAccount(
+                      bankName: account.institution ?? account.name,
+                      pot: potMove.pot,
+                      currencyCode: section.currency,
+                    );
+              from = potMove.intoPot ? account.id : pot.id;
+              to = potMove.intoPot ? pot.id : account.id;
+            }
+          }
           await repository.insertTransaction(
             TransactionsCompanion.insert(
               id: statementLineId(
-                accountId: accountId,
+                accountId: account.id,
                 date: date,
                 amount: amount,
-                type: 'transfer',
+                type: type,
                 description: description,
+                occurrence: occurrence,
               ),
-              // A move INTO the pot leaves this account; a move out arrives.
-              accountId: potMove.intoPot ? accountId : pot.id,
-              transferAccountId: Value(potMove.intoPot ? pot.id : accountId),
+              accountId: from,
+              transferAccountId: Value(to),
+              type: to == null ? type : 'transfer',
               amountSource: amount,
-              amountBase: amount * rateToBase,
-              currencyCode: currency,
+              amountBase: amount * rate,
+              currencyCode: section.currency,
               description: description,
-              type: 'transfer',
-              txnClass: const Value('savings_transfer'),
+              categoryId: Value(
+                interest ? 'cat_interest' : mapCategoryHint(hint),
+              ),
+              txnClass: Value(txnClass),
               transactionDate: date,
-              sourceStatementId: Value(statementId),
-              status: const Value('cleared'),
+              sourceStatementId: Value(documentId),
+              status: const Value('pending'),
+              linkedTransactionId: const Value(null),
+              toAmount: const Value(null),
+              toCurrency: const Value(null),
+              liabilityId: const Value(null),
+              loanPrincipal: const Value(null),
             ),
             replaceExisting: true,
           );
           count++;
-          continue;
+        }
+        if (section.closing != null && section.asOf != null) {
+          await repository.applyClosingBalance(
+            account.id,
+            section.closing!,
+            statementDate: section.asOf,
+            statementId: '${documentId}_${section.key}',
+          );
+          balances++;
         }
       }
-
-      // Category: user-learned merchant mapping → AI hint → income keywords.
-      final learned = await repository.getLearnedCategory(merchant);
-      final categoryId = learned ??
-          mapCategoryHint(tx['category_hint'] as String?) ??
-          (type == 'income' ? incomeCategoryFromText('$description ${merchant ?? ''}') : null);
-
-      await repository.insertTransaction(TransactionsCompanion.insert(
-        // Content-derived id: re-importing the same statement line produces
-        // the same id, so imports are idempotent and two PDFs finishing in
-        // the same millisecond can no longer collide on the primary key.
-        id: statementLineId(
-          accountId: accountId,
-          date: date,
-          amount: amount,
-          type: type,
-          description: description,
-        ),
-        accountId: accountId,
-        amountSource: amount,
-        amountBase: amount * rateToBase,
-        currencyCode: currency,
-        description: description,
-        type: type,
-        transactionDate: date,
-        merchant: Value(merchant),
-        categoryId: Value(categoryId),
-        sourceStatementId: Value(statementId),
-        txnClass: Value(txnClass.isEmpty ? null : txnClass),
-        status: const Value('pending'),
-      ), replaceExisting: true);
-      count++;
-    }
-    if (skippedDupes > 0) {
-      debugPrint('🔁 Skipped $skippedDupes duplicate transactions for $accountId');
-    }
-    if (skippedAbsurd > 0) {
-      debugPrint('🛑 Skipped $skippedAbsurd absurd-amount lines for $accountId');
-    }
-    if (skippedUndated > 0) {
-      debugPrint('📅 Skipped $skippedUndated lines with an unreadable date');
-    }
-
-    // Only trust a closing balance that itself looks plausible.
-    if (closingBalance != null && AmountSanity.isPlausible(closingBalance.abs(), currency)) {
-      DateTime? stmtDate;
-      for (final tx in parsed) {
-        final d = StatementDate.parse((tx['date'] ?? '').toString());
-        if (d != null && (stmtDate == null || d.isAfter(stmtDate))) stmtDate = d;
-      }
-      await repository.applyClosingBalance(accountId, closingBalance,
-          statementDate: stmtDate, statementId: statementId);
-      debugPrint('🏦 Anchored $accountId to closing balance $closingBalance (stmt ${stmtDate?.toIso8601String().split('T').first ?? 'n/a'})');
-    }
-
-    return StatementImportResult(
-      imported: count,
-      duplicates: skippedDupes,
-      rejected: skippedAbsurd + skippedUndated,
-      emptyReason: count > 0
-          ? null
-          : skippedDupes > 0
-              ? 'Every transaction in this statement was already imported.'
-              : 'No usable transactions were found in this statement.',
-    );
+      await repository.setAppSetting(
+        'document_manifest_$documentId',
+        jsonEncode({
+          'parent': parentStatementId,
+          'accounts': accounts.values.map((a) => a.id).toList(),
+          'transactions': count,
+          'balances': balances,
+          'completedAt': DateTime.now().toIso8601String(),
+        }),
+      );
+      return StatementImportResult(
+        imported: count,
+        duplicates: duplicates,
+        balances: balances,
+        emptyReason: count + duplicates + balances == 0
+            ? 'No usable transactions or balances found.'
+            : null,
+      );
+    });
   }
 
   /// A credit on a card statement that really is money coming back to you,
   /// rather than a repayment you made.
   static bool _looksLikeRefund(String description) => RegExp(
-        r'refund|reversal|reversed|cashback|cash back|chargeback|charge back|'
-        r'goods return|returned|credit adjustment|adjustment credit|'
-        r'annual fee waiver|waiver|dispute',
-        caseSensitive: false,
-      ).hasMatch(description);
+    r'refund|reversal|reversed|cashback|cash back|chargeback|charge back|'
+    r'goods return|returned|credit adjustment|adjustment credit|'
+    r'annual fee waiver|waiver|dispute',
+    caseSensitive: false,
+  ).hasMatch(description);
 
   /// Why a brokerage statement yielded no holdings.
   ///
@@ -424,7 +420,8 @@ class StatementProcessor {
       final safe = label.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '_');
       final file = File('${dir.path}/statement_sample_$safe.txt');
       await file.writeAsString(
-          text.length > 8000 ? text.substring(0, 8000) : text);
+        text.length > 8000 ? text.substring(0, 8000) : text,
+      );
     } catch (_) {
       // diagnostics only — never let this affect an import
     }
@@ -439,37 +436,12 @@ class StatementProcessor {
       final safe = label.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '_');
       final file = File('${dir.path}/brokerage_sample_$safe.txt');
       await file.writeAsString(
-          text.length > 6000 ? text.substring(0, 6000) : text);
+        text.length > 6000 ? text.substring(0, 6000) : text,
+      );
       debugPrint('📄 Brokerage sample written: ${file.path}');
     } catch (e) {
       debugPrint('Brokerage sample skipped: $e');
     }
-  }
-
-  /// Map whatever the model answered onto `income` or `expense`.
-  static String _normalizeType(Object? raw) {
-    final t = (raw ?? 'expense').toString().trim().toLowerCase();
-    const incomeWords = {
-      'income', 'i', 'credit', 'cr', 'refund', 'deposit', 'salary', 'inflow',
-    };
-    return incomeWords.contains(t) ? 'income' : 'expense';
-  }
-
-  /// The currency the statement itself reports, when it reports one
-  /// consistently. Null when the lines disagree or none is stated.
-  static String? _dominantCurrency(List<Map<String, dynamic>> parsed) {
-    final counts = <String, int>{};
-    for (final tx in parsed) {
-      final c = (tx['currency'] ?? '').toString().trim().toUpperCase();
-      if (c.length != 3) continue;
-      counts[c] = (counts[c] ?? 0) + 1;
-    }
-    if (counts.isEmpty) return null;
-    final total = counts.values.reduce((a, b) => a + b);
-    final top = counts.entries.reduce((a, b) => a.value >= b.value ? a : b);
-    // Only act when the statement is overwhelmingly one currency; a handful
-    // of foreign-currency lines on a card statement is normal.
-    return top.value / total >= 0.8 ? top.key : null;
   }
 
   /// Brokerage path: extract HOLDINGS and upsert them as investment Assets
@@ -482,6 +454,7 @@ class StatementProcessor {
     String? bankName,
     String? sourceId,
     String? senderEmail,
+    DateTime? deadline,
   }) async {
     final text = await _extractText(
       bytes: bytes,
@@ -491,7 +464,8 @@ class StatementProcessor {
     );
     if (text == null || text.trim().isEmpty) {
       return const StatementImportResult(
-        emptyReason: 'The PDF opened but contained no extractable text '
+        emptyReason:
+            'The PDF opened but contained no extractable text '
             '(it is probably a scanned image).',
       );
     }
@@ -507,74 +481,63 @@ class StatementProcessor {
     // instead of a guess. Overwritten each run; app-private storage.
     await _sampleBrokerageText(bankName ?? accountId, text);
 
-    final holdings = await GeminiService.parseBrokerageStatement(text);
+    final holdings = await GeminiService.parseBrokerageStatement(
+      text,
+      deadline: deadline,
+    );
     final asOf = GeminiService.lastStatementDate;
-    int count = 0;
-    for (final h in holdings) {
-      final symbol = (h['symbol'] ?? h['name'] ?? '').toString().trim();
-      final value = (h['value'] as num?)?.toDouble() ?? 0;
-      if (symbol.isEmpty || value <= 0) continue;
-      if (!AmountSanity.isPlausible(value, currency)) continue;
-      final kind = (h['kind'] ?? 'stocks').toString();
-      final isin = (h['isin'] ?? '').toString().trim();
-      final quantity = (h['quantity'] as num?)?.toDouble();
-      final price = (h['price'] as num?)?.toDouble();
-
-      // Existing rows are keyed on the symbol; keep that so re-syncs update
-      // rather than duplicate. New rows prefer the ISIN, which is stable
-      // across brokers and across a symbol rename.
-      final symbolId = 'hold_${accountId}_${symbol.replaceAll(RegExp(r'[^A-Za-z0-9]'), '')}';
-      final isinId = isin.isNotEmpty ? 'hold_${accountId}_$isin' : null;
-      final existing = await repository.getAsset(symbolId) ??
-          (isinId != null ? await repository.getAsset(isinId) : null);
-
-      // Stock detail lives in `metadata` (the Assets table has no columns for
-      // it): units, price/NAV, ISIN, statement date and where it came from.
-      final metadata = json.encode({
-        'isin': isin.isNotEmpty ? isin : null,
-        'quantity': quantity,
-        'price': price,
-        'symbol': symbol,
-        'asOf': asOf,
-        'source': bankName,
-        'accountId': accountId,
-        'updatedAt': DateTime.now().toIso8601String(),
-      });
-
-      if (existing == null) {
-        await repository.insertAsset(AssetsCompanion.insert(
-          id: isinId ?? symbolId,
-          name: (h['name'] ?? symbol).toString(),
-          type: kind,
-          currencyCode: currency,
-          // Cost basis is not on a holdings statement; the first sighting
-          // becomes the baseline until a contract note / P&L supplies it.
-          purchaseValue: value,
-          currentValue: value,
-          purchaseDate: DateTime.now(),
-          geography: currency == 'INR' ? 'India' : 'UAE',
-          isLiquid: Value(kind != 'nps'),
-          lockInMonths: Value(kind == 'nps' ? 999 : 0),
-          metadata: Value(metadata),
-        ));
-      } else {
-        await repository.updateAsset(
-          existing.id,
-          AssetsCompanion(
-            currentValue: Value(value),
-            type: Value(kind),
-            metadata: Value(metadata),
-          ),
-        );
+    final date = StatementDate.parse(asOf ?? '');
+    final reportedCurrency = GeminiService.lastHoldingCurrency?.toUpperCase();
+    if (date == null || reportedCurrency == null) {
+      return const StatementImportResult(
+        emptyReason:
+            'Holdings need a stated valuation date and currency. Previous portfolio preserved.',
+      );
+    }
+    if (reportedCurrency != currency) {
+      return StatementImportResult(
+        emptyReason:
+            'Holdings are in $reportedCurrency but this brokerage account is in $currency. Correct the account mapping.',
+      );
+    }
+    final complete = GeminiService.lastHoldingsComplete;
+    int count;
+    try {
+      count = await repository.importHoldingsSnapshot(
+        accountId: accountId,
+        currency: currency,
+        asOf: date,
+        holdings: holdings,
+        complete: complete,
+        portfolioValue: GeminiService.lastClosingBalance,
+      );
+    } on FormatException catch (e) {
+      if (!complete || !e.message.toString().contains('stated total')) {
+        rethrow;
       }
-      count++;
+      if (holdings.isEmpty) {
+        return StatementImportResult(emptyReason: _noHoldingsReason(text));
+      }
+      // Individually validated positions remain useful even when the model
+      // missed a line and their sum cannot prove a complete portfolio. Import
+      // them as a partial snapshot so no absent holding is closed.
+      count = await repository.importHoldingsSnapshot(
+        accountId: accountId,
+        currency: currency,
+        asOf: date,
+        holdings: holdings,
+        complete: false,
+        portfolioValue: GeminiService.lastClosingBalance,
+      );
+      debugPrint(
+        '📈 Holdings total mismatch; kept $count validated position(s) '
+        'as a partial snapshot',
+      );
     }
     debugPrint('📈 ${bankName ?? accountId}: upserted $count holdings');
     return StatementImportResult(
       imported: count,
-      emptyReason: count > 0
-          ? null
-          : _noHoldingsReason(text),
+      emptyReason: count > 0 ? null : _noHoldingsReason(text),
     );
   }
 }
@@ -588,16 +551,20 @@ class StatementImportResult {
   final int imported;
   final int duplicates;
   final int rejected;
+  final int balances;
+  final bool skipped;
   final String? emptyReason;
 
   const StatementImportResult({
     this.imported = 0,
     this.duplicates = 0,
     this.rejected = 0,
+    this.balances = 0,
+    this.skipped = false,
     this.emptyReason,
   });
 
-  bool get isEmpty => imported == 0;
+  bool get isEmpty => imported == 0 && duplicates == 0 && balances == 0;
 }
 
 /// Stable, content-derived id for one imported statement line.
@@ -611,10 +578,16 @@ String statementLineId({
   required double amount,
   required String type,
   required String description,
+  int occurrence = 1,
 }) {
-  final normalized = description.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
-  final seed = '$accountId|${date.toIso8601String().split('T').first}'
-      '|${amount.toStringAsFixed(2)}|$type|$normalized';
+  final normalized = description
+      .toLowerCase()
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  final seed =
+      '$accountId|${date.toIso8601String().split('T').first}'
+      '|${amount.toStringAsFixed(2)}|$type|$normalized'
+      '${occurrence == 1 ? '' : '|occurrence:$occurrence'}';
   // FNV-1a 64-bit — stable across runs and isolates, unlike String.hashCode.
   var hash = 0xcbf29ce484222325;
   for (final unit in seed.codeUnits) {

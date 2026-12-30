@@ -108,7 +108,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     // Top expenses by category
     final expensesByCategory = await _repo!.getExpensesByCategory(
       DateTime(now.year, now.month, 1),
-      DateTime(now.year, now.month + 1, 0),
+      DateTime(now.year, now.month + 1, 1),
     );
     final sortedExpenses = expensesByCategory.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));

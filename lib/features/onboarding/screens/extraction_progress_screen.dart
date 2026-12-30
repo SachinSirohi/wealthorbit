@@ -27,12 +27,13 @@ class ExtractionProgressScreen extends StatefulWidget {
   });
 
   @override
-  State<ExtractionProgressScreen> createState() => _ExtractionProgressScreenState();
+  State<ExtractionProgressScreen> createState() =>
+      _ExtractionProgressScreenState();
 }
 
 class _ExtractionProgressScreenState extends State<ExtractionProgressScreen> {
   final ImapService _imapService = ImapService();
-  
+
   int _sourceNum = 0; // 1-based index of the bank currently being processed
   int get _totalSources => widget.sources.length;
   int _successfulExtractions = 0;
@@ -44,10 +45,10 @@ class _ExtractionProgressScreenState extends State<ExtractionProgressScreen> {
   bool _isComplete = false;
   bool _hasError = false;
   String? _errorMessage;
-  
+
   // Time tracking
   DateTime? _startTime;
-  
+
   @override
   void initState() {
     super.initState();
@@ -89,8 +90,10 @@ class _ExtractionProgressScreenState extends State<ExtractionProgressScreen> {
       }
 
       // First, discover emails to populate cache
-      setState(() => _currentStatus =
-          'Scanning the last ${StatementBacklog.lookbackYears} years of statements...');
+      setState(
+        () => _currentStatus =
+            'Scanning the last ${StatementBacklog.lookbackYears} years of statements...',
+      );
       await _imapService.discoverStatementSenders(
         daysBack: StatementBacklog.lookbackDays,
       );
@@ -98,7 +101,7 @@ class _ExtractionProgressScreenState extends State<ExtractionProgressScreen> {
       // Process each source
       for (int i = 0; i < widget.sources.length; i++) {
         final source = widget.sources[i];
-        
+
         setState(() {
           _sourceNum = i + 1;
           _currentSource = source.senderName;
@@ -106,7 +109,8 @@ class _ExtractionProgressScreenState extends State<ExtractionProgressScreen> {
         });
 
         // Get password for this source
-        final password = widget.passwords[source.senderEmail] ??
+        final password =
+            widget.passwords[source.senderEmail] ??
             await SecureVault.resolvePdfPassword(
               senderEmail: source.senderEmail,
               bankName: source.senderName,
@@ -115,8 +119,13 @@ class _ExtractionProgressScreenState extends State<ExtractionProgressScreen> {
         // Reuse one account per bank (several sender addresses → one bank),
         // and tag it with the bank's real reporting currency so ₹ statements
         // aren't read as AED.
-        final currency = CurrencyUtils.currencyForBank('${source.senderName} ${source.senderEmail}');
-        final accountType = CurrencyUtils.isCreditCardHint('${source.senderName} ${source.senderEmail}')
+        final currency = CurrencyUtils.currencyForBank(
+          '${source.senderName} ${source.senderEmail}',
+        );
+        final accountType =
+            CurrencyUtils.isCreditCardHint(
+              '${source.senderName} ${source.senderEmail}',
+            )
             ? 'credit_card'
             : 'bank';
         // Match on name AND type: a bank's savings statements and its credit
@@ -125,31 +134,38 @@ class _ExtractionProgressScreenState extends State<ExtractionProgressScreen> {
         // re-signed as debt — the multi-million "credit card" balances.
         final existingAccounts = await repo.getAllAccounts();
         final existing = existingAccounts
-            .where((a) =>
-                a.name.toLowerCase() == source.senderName.toLowerCase() &&
-                a.type == accountType)
+            .where(
+              (a) =>
+                  a.name.toLowerCase() == source.senderName.toLowerCase() &&
+                  a.type == accountType,
+            )
             .firstOrNull;
-        final accountId = existing?.id ?? 'acct_${DateTime.now().millisecondsSinceEpoch}_$i';
+        final accountId =
+            existing?.id ?? 'acct_${DateTime.now().millisecondsSinceEpoch}_$i';
         if (existing == null) {
-          await repo.insertAccount(AccountsCompanion.insert(
-            id: accountId,
-            name: accountType == 'credit_card'
-                ? '${source.senderName} Card'
-                : source.senderName,
-            type: accountType,
-            currencyCode: currency,
-          ));
+          await repo.insertAccount(
+            AccountsCompanion.insert(
+              id: accountId,
+              name: accountType == 'credit_card'
+                  ? '${source.senderName} Card'
+                  : source.senderName,
+              type: accountType,
+              currencyCode: currency,
+            ),
+          );
         } else if (existing.currencyCode != currency) {
           await repo.updateAccountCurrency(existing.id, currency);
         }
         final sourceId = 'src_${DateTime.now().millisecondsSinceEpoch}_$i';
-        await repo.insertStatementSource(StatementSourcesCompanion.insert(
-          id: sourceId,
-          senderEmail: source.senderEmail,
-          bankName: source.senderName,
-          accountType: 'bank',
-          accountId: Value(accountId),
-        ));
+        await repo.insertStatementSource(
+          StatementSourcesCompanion.insert(
+            id: sourceId,
+            senderEmail: source.senderEmail,
+            bankName: source.senderName,
+            accountType: 'bank',
+            accountId: Value(accountId),
+          ),
+        );
         if (password != null && password.isNotEmpty) {
           await SecureVault.setPdfPasswordForSource(
             sourceId: sourceId,
@@ -161,17 +177,17 @@ class _ExtractionProgressScreenState extends State<ExtractionProgressScreen> {
         // Newest [onboardImmediatePerSource] PDFs are extracted now so the
         // dashboard has recent balances. The rest of the 3-year window is
         // queued (newest first) for background / Sync Now.
-        final allEmails = await _imapService.searchStatementEmails(
-          [source.senderEmail],
-          daysBack: StatementBacklog.lookbackDays,
-        );
+        final allEmails = await _imapService.searchStatementEmails([
+          source.senderEmail,
+        ], daysBack: StatementBacklog.lookbackDays);
         const maxImmediate = StatementBacklog.onboardImmediatePerSource;
         final emails = allEmails.length > maxImmediate
             ? allEmails.sublist(0, maxImmediate)
             : allEmails;
 
         debugPrint(
-            '📧 ${allEmails.length} emails from ${source.senderEmail}; extracting ${emails.length} now, queueing ${allEmails.length - emails.length}');
+          '📧 ${allEmails.length} emails from ${source.senderEmail}; extracting ${emails.length} now, queueing ${allEmails.length - emails.length}',
+        );
 
         // Process each email
         for (int j = 0; j < emails.length; j++) {
@@ -189,69 +205,87 @@ class _ExtractionProgressScreenState extends State<ExtractionProgressScreen> {
             // number — never silently skip a discovered statement.
             final fullMessage = await _imapService.fetchFullMessageFor(email);
             if (fullMessage == null) {
-              debugPrint('⚠️ Could not fetch message uid=${email.uid} seq=${email.sequenceId}');
+              debugPrint(
+                '⚠️ Could not fetch message uid=${email.uid} seq=${email.sequenceId}',
+              );
               _failedExtractions++;
             } else {
-              final pdfs = await _imapService.extractPdfAttachments(fullMessage);
+              final pdfs = await _imapService.extractPdfAttachments(
+                fullMessage,
+              );
 
               if (pdfs.isEmpty) {
                 queueStatus = 'empty';
                 queueError = 'This email had no PDF attachment.';
               } else {
-                final pdfBytes = pdfs.first;
                 try {
                   if (geminiReady) {
-                    final brokerage = isBrokerageSender('${source.senderName} ${source.senderEmail}');
-                    final result = brokerage
-                        ? await processor.processBrokeragePdf(
-                            bytes: pdfBytes,
-                            accountId: accountId,
-                            pdfPassword: password,
-                            bankName: source.senderName,
-                            sourceId: sourceId,
-                            senderEmail: source.senderEmail,
-                          )
-                        : await processor.processPdf(
-                            bytes: pdfBytes,
-                            accountId: accountId,
-                            pdfPassword: password,
-                            statementId: sourceId,
-                            sourceId: sourceId,
-                            senderEmail: source.senderEmail,
-                          );
-                    _importedTransactions += result.imported;
-                    if (result.isEmpty) {
-                      // Nothing imported is not success — keep it visible and
-                      // retryable instead of filing it as completed.
-                      queueStatus = 'empty';
-                      queueError = result.emptyReason;
+                    final brokerage = isBrokerageSender(
+                      '${source.senderName} ${source.senderEmail}',
+                    );
+                    var usable = 0;
+                    var skipped = 0;
+                    for (final pdfBytes in pdfs) {
+                      final result = brokerage
+                          ? await processor.processBrokeragePdf(
+                              bytes: pdfBytes,
+                              accountId: accountId,
+                              pdfPassword: password,
+                              bankName: source.senderName,
+                              sourceId: sourceId,
+                              senderEmail: source.senderEmail,
+                            )
+                          : await processor.processPdf(
+                              bytes: pdfBytes,
+                              accountId: accountId,
+                              pdfPassword: password,
+                              statementId: 'mail_${mailboxEmail}_${email.uid}',
+                              sourceId: sourceId,
+                              senderEmail: source.senderEmail,
+                            );
+                      _importedTransactions += result.imported;
+                      if (result.skipped) {
+                        skipped++;
+                      } else if (result.isEmpty) {
+                        queueError ??=
+                            result.emptyReason ??
+                            'One attachment could not be extracted.';
+                      } else {
+                        usable++;
+                      }
+                    }
+                    queueStatus = queueError != null
+                        ? 'empty'
+                        : usable > 0
+                        ? 'completed'
+                        : skipped == pdfs.length
+                        ? 'skipped'
+                        : 'empty';
+                    if (queueStatus == 'empty') {
                       _failedExtractions++;
                     } else {
                       _successfulExtractions++;
-                      queueStatus = 'completed';
                       final uid = email.uid;
                       if (uid != null) {
                         await repo.setSourceLastProcessedUid(sourceId, uid);
                       }
                     }
-                    debugPrint(
-                        '✅ Imported ${result.imported} transactions from ${source.senderName}'
-                        '${result.emptyReason != null ? ' · ${result.emptyReason}' : ''}');
-                  } else {
-                    // No AI key yet — leave queued so Sync Now can extract.
-                    _successfulExtractions++;
                   }
                 } catch (e) {
                   _failedExtractions++;
                   queueStatus = 'failed';
                   queueError = e.toString();
-                  debugPrint('❌ PDF processing failed: $e');
+                  debugPrint('PDF processing failed: $e');
                 }
               }
             }
           } catch (e) {
             _failedExtractions++;
-            debugPrint('❌ Error processing email uid=${email.uid} seq=${email.sequenceId}: $e');
+            queueStatus = 'failed';
+            queueError = e.toString();
+            debugPrint(
+              '❌ Error processing email uid=${email.uid} seq=${email.sequenceId}: $e',
+            );
           }
 
           final uidStr = email.uid?.toString();
@@ -311,7 +345,9 @@ class _ExtractionProgressScreenState extends State<ExtractionProgressScreen> {
 
       // Mark onboarding as complete
       await SecureVault.setOnboardingComplete(true);
-      await NotificationService().completeExtractionProgress(imported: _importedTransactions);
+      await NotificationService().completeExtractionProgress(
+        imported: _importedTransactions,
+      );
 
       setState(() {
         _isComplete = true;
@@ -325,10 +361,10 @@ class _ExtractionProgressScreenState extends State<ExtractionProgressScreen> {
           _currentStatus =
               'Done: $_importedTransactions transactions imported · $_failedExtractions statement(s) failed (check PDF passwords in Settings).';
         } else {
-          _currentStatus = 'Extraction complete! $_importedTransactions transactions imported.';
+          _currentStatus =
+              'Extraction complete! $_importedTransactions transactions imported.';
         }
       });
-
     } catch (e) {
       debugPrint('❌ Extraction error: $e');
       setState(() {
@@ -383,17 +419,17 @@ class _ExtractionProgressScreenState extends State<ExtractionProgressScreen> {
             child: Column(
               children: [
                 const Spacer(),
-                
+
                 // Main progress indicator
                 _buildProgressIndicator(),
-                
+
                 const SizedBox(height: 48),
-                
+
                 // Stats
                 _buildStats(),
-                
+
                 const SizedBox(height: 32),
-                
+
                 // Current status
                 Container(
                   padding: const EdgeInsets.all(16),
@@ -404,16 +440,25 @@ class _ExtractionProgressScreenState extends State<ExtractionProgressScreen> {
                         SizedBox(
                           width: 20,
                           height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: WoColors.gold),
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: WoColors.gold,
+                          ),
                         ),
                       if (_isComplete)
-                        Icon(Icons.check_circle, color: WoColors.mint, size: 20),
+                        Icon(
+                          Icons.check_circle,
+                          color: WoColors.mint,
+                          size: 20,
+                        ),
                       if (_hasError)
                         Icon(Icons.error, color: WoColors.red, size: 20),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Text(
-                          _hasError ? (_errorMessage ?? 'Error occurred') : _currentStatus,
+                          _hasError
+                              ? (_errorMessage ?? 'Error occurred')
+                              : _currentStatus,
                           style: WoText.bodyHi(),
                           maxLines: 4,
                           overflow: TextOverflow.ellipsis,
@@ -432,9 +477,9 @@ class _ExtractionProgressScreenState extends State<ExtractionProgressScreen> {
                     color: WoColors.orange,
                     icon: Icons.info_outline,
                   ),
-                
+
                 const Spacer(),
-                
+
                 // Continue button (only when complete)
                 if (_isComplete)
                   SizedBox(
@@ -487,7 +532,7 @@ class _ExtractionProgressScreenState extends State<ExtractionProgressScreen> {
     final progress = _isComplete
         ? 1.0
         : (_totalSources > 0 ? _sourceNum / _totalSources : 0.0);
-    
+
     return Column(
       children: [
         Stack(
@@ -513,15 +558,9 @@ class _ExtractionProgressScreenState extends State<ExtractionProgressScreen> {
             Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  '${(progress * 100).toInt()}%',
-                  style: WoText.hero(),
-                ),
+                Text('${(progress * 100).toInt()}%', style: WoText.hero()),
                 if (_currentSource.isNotEmpty)
-                  Text(
-                    _currentSource,
-                    style: WoText.caption(),
-                  ),
+                  Text(_currentSource, style: WoText.caption()),
               ],
             ),
           ],
@@ -588,14 +627,8 @@ class _ExtractionProgressScreenState extends State<ExtractionProgressScreen> {
         children: [
           Icon(icon, color: color, size: 24),
           const SizedBox(height: 8),
-          Text(
-            value,
-            style: WoText.num(size: 18),
-          ),
-          Text(
-            label,
-            style: WoText.caption(color: WoColors.textLo),
-          ),
+          Text(value, style: WoText.num(size: 18)),
+          Text(label, style: WoText.caption(color: WoColors.textLo)),
         ],
       ),
     );

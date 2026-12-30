@@ -27,6 +27,8 @@ class _AccountsScreenState extends State<AccountsScreen> {
   double _cardDebt = 0;
   List<Account> _untrusted = [];
   String _base = 'AED';
+  Map<String, String> _accountLabels = {};
+
 
   @override
   void initState() {
@@ -58,10 +60,19 @@ class _AccountsScreenState extends State<AccountsScreen> {
       final cardDebt = await _repo!.getCreditCardOutstanding();
       final untrusted = await _repo!.getUntrustworthyAccounts();
       final base = await SecureVault.getBaseCurrency();
+      final labels = <String, String>{};
+      const kinds = {'bank': 'Bank account', 'credit_card': 'Credit card',
+        'saving_space': 'Saving Space', 'fixed_saving_space': 'Fixed Saving Space'};
+      for (final account in accounts) {
+        final kind = await _repo!.getAppSetting('account_kind_${account.id}');
+        final name = await _repo!.getAppSetting('document_label_${account.id}');
+        if (kind != null) labels[account.id] = {?name, kinds[kind] ?? kind}.join(' · ');
+      }
 
       if (!mounted) return;
       setState(() {
         _accounts = accounts;
+        _accountLabels = labels;
         _totalBalance = total;
         _cardDebt = cardDebt;
         _untrusted = untrusted;
@@ -180,7 +191,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
                       child: Text(
                         '${_untrusted.map((a) => a.name).join(', ')} '
                         '${_untrusted.length == 1 ? 'is' : 'are'} not counted above — '
-                        'no statement balance yet, so only part of the ledger is in. '
+                        'balances are unverified, estimated, stale or unexplained. '
                         'Add the PDF password in Statements & Automation and sync.',
                         style: WoText.caption(color: WoColors.red),
                       ),
@@ -287,8 +298,8 @@ class _AccountsScreenState extends State<AccountsScreen> {
         // holdings themselves live on the Invest tab, so this is not cash.
         subtitle: account.type == 'brokerage'
             ? Text('Contributions · holdings on Invest tab', style: WoText.caption())
-            : account.institution != null
-                ? Text(account.institution!, style: WoText.caption())
+            : (_accountLabels[account.id] ?? account.institution) != null
+                ? Text(_accountLabels[account.id] ?? account.institution!, style: WoText.caption())
                 : null,
         trailing: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -314,10 +325,17 @@ class _AccountsScreenState extends State<AccountsScreen> {
     _showAccountSheet(account);
   }
 
-  void _showAccountSheet(Account? existing) {
+  Future<void> _showAccountSheet(Account? existing) async {
     final isEditing = existing != null;
+    // A dated statement anchor owns the balance; a typed figure would be
+    // overwritten by the next recompute, so the field is locked instead.
+    final anchor = isEditing ? await _repo!.getAnchorInfo(existing.id) : null;
+    if (!mounted) return;
+    final anchored = anchor != null && anchor.date != null;
+    final initialBalanceText =
+        existing == null ? '0' : CurrencyUtils.plainAmount(existing.balance);
     final nameController = TextEditingController(text: existing?.name ?? '');
-    final balanceController = TextEditingController(text: existing?.balance.toString() ?? '0');
+    final balanceController = TextEditingController(text: initialBalanceText);
     final institutionController = TextEditingController(text: existing?.institution ?? '');
     String type = existing?.type ?? 'bank';
     String currency = existing?.currencyCode ?? 'AED';
@@ -446,9 +464,10 @@ class _AccountsScreenState extends State<AccountsScreen> {
                           Expanded(
                             child: TextField(
                               controller: balanceController,
+                              enabled: !anchored,
                               keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
                               style: WoText.bodyHi(),
-                              decoration: woInput('Current Balance'),
+                              decoration: woInput(anchored ? 'Balance (set by statement)' : 'Current Balance'),
                             ),
                           ),
                         ],
@@ -470,23 +489,49 @@ class _AccountsScreenState extends State<AccountsScreen> {
                         return;
                       }
 
-                      final enteredBalance = double.tryParse(balanceController.text) ?? 0;
-                      final account = AccountsCompanion(
-                        id: Value(existing?.id ?? DateTime.now().millisecondsSinceEpoch.toString()),
-                        name: Value(nameController.text),
-                        type: Value(type),
-                        currencyCode: Value(currency),
-                        balance: Value(enteredBalance),
-                        // Treat the user-entered balance as the opening balance so
-                        // transaction-driven recomputation stays correct.
-                        openingBalance: Value(enteredBalance),
-                        institution: Value(institutionController.text.isNotEmpty ? institutionController.text : null),
-                      );
+                      final balanceText = balanceController.text.trim();
+                      final balanceChanged = !anchored && balanceText != initialBalanceText;
+                      final parsedBalance = double.tryParse(balanceText);
+                      if (isEditing && balanceChanged && parsedBalance == null) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Please enter a valid balance')),
+                        );
+                        return;
+                      }
+                      final institution = Value(institutionController.text.isNotEmpty ? institutionController.text : null);
 
                       if (isEditing) {
-                        await _repo!.updateAccount(existing.id, account);
+                        // The balance is derived from the ledger, so an edit
+                        // never writes it directly: saving the displayed
+                        // balance as the opening balance counted every
+                        // existing transaction twice, even on a rename.
+                        await _repo!.updateAccount(
+                          existing.id,
+                          AccountsCompanion(
+                            name: Value(nameController.text),
+                            type: Value(type),
+                            currencyCode: Value(currency),
+                            institution: institution,
+                          ),
+                        );
+                        if (balanceChanged) {
+                          await _repo!.setManualBalance(existing.id, parsedBalance!);
+                        } else if (type != existing.type) {
+                          await _repo!.recomputeAccountBalance(existing.id);
+                        }
                       } else {
-                        await _repo!.insertAccount(account);
+                        // A new account has no ledger yet, so what the user
+                        // types is both its opening and its current balance.
+                        final enteredBalance = parsedBalance ?? 0;
+                        await _repo!.insertAccount(AccountsCompanion(
+                          id: Value(DateTime.now().millisecondsSinceEpoch.toString()),
+                          name: Value(nameController.text),
+                          type: Value(type),
+                          currencyCode: Value(currency),
+                          balance: Value(enteredBalance),
+                          openingBalance: Value(enteredBalance),
+                          institution: institution,
+                        ));
                       }
 
                       if (!context.mounted) return;

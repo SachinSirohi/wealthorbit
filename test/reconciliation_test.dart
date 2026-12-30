@@ -77,7 +77,7 @@ void main() {
     expect(await balanceOf(bank), 1500);          // bank reduced
     expect(await balanceOf(card), -300);          // card moves toward 0
     final liab = await repo.getLiability('liab1');
-    expect(liab!.outstandingAmount, 4500);        // liability reduced
+    expect(liab!.outstandingAmount, 300);        // liability mirrors the card debt
   });
 
   test('category corrections are learned per merchant', () async {

@@ -28,16 +28,68 @@ class CurrencyUtils {
   };
 
   static const _inrHints = [
-    'hdfc', 'icici', 'sbi', 'state bank', 'axis', 'kotak', 'zerodha', 'groww',
-    'upstox', 'indusind', 'yes bank', 'idfc', 'idbi', 'pnb', 'canara', 'rbl',
-    'federal bank', 'bank of baroda', 'paytm', 'cred', '.in', 'india', 'inr',
+    'hdfc',
+    'icici',
+    'sbi',
+    'state bank',
+    'axis',
+    'kotak',
+    'zerodha',
+    'groww',
+    'upstox',
+    'indusind',
+    'yes bank',
+    'idfc',
+    'idbi',
+    'pnb',
+    'canara',
+    'rbl',
+    'federal bank',
+    'bank of baroda',
+    'paytm',
+    'cred',
+    '.in',
+    'india',
+    'inr',
+    'cams',
+    'nps',
+    'protean',
+    'cdsl',
+    'nsdl',
+    'demat',
+    'kfintech',
   ];
   static const _aedHints = [
-    'emirates nbd', 'enbd', 'emiratesnbd', 'adcb', 'mashreq', 'fab', 'bankfab',
-    'first abu dhabi', 'dib', 'dubai islamic', 'rakbank', 'rak bank', 'cbd',
-    'commercial bank of dubai', 'wio', 'deem', 'noon', 'liv.', '.ae', 'uae',
+    'emirates nbd',
+    'enbd',
+    'emiratesnbd',
+    'adcb',
+    'mashreq',
+    'fab',
+    'bankfab',
+    'first abu dhabi',
+    'dib',
+    'dubai islamic',
+    'rakbank',
+    'rak bank',
+    'cbd',
+    'commercial bank of dubai',
+    'wio',
+    'deem',
+    'noon',
+    'liv.',
+    '.ae',
+    'uae',
   ];
-  static const _usdHints = ['paypal', 'wise', 'chase', 'citi', 'bofa', 'wells fargo', '.com bank'];
+  static const _usdHints = [
+    'paypal',
+    'wise',
+    'chase',
+    'citi',
+    'bofa',
+    'wells fargo',
+    '.com bank',
+  ];
 
   /// Best-guess reporting currency for a bank, from its name and/or sender email.
   static String currencyForBank(String text) {
@@ -76,11 +128,28 @@ class CurrencyUtils {
 
   /// Format [amount] in [code]'s own currency, e.g. `₹91,630` / `AED 4,041`.
   static String format(double amount, String code, {int decimals = 0}) {
-    return NumberFormat.currency(symbol: symbolFor(code), decimalDigits: decimals).format(amount);
+    return NumberFormat.currency(
+      symbol: symbolFor(code),
+      decimalDigits: decimals,
+    ).format(amount);
   }
 
   /// Compact form, e.g. `₹1.2L`-style not needed; use compact: `AED 4.0K`.
   static String formatCompact(double amount, String code) {
-    return NumberFormat.compactCurrency(symbol: symbolFor(code), decimalDigits: 1).format(amount);
+    // The compact formatter renders nothing as "0.0".
+    if (amount.abs() < 0.5) return format(0, code);
+    return NumberFormat.compactCurrency(
+      symbol: symbolFor(code),
+      decimalDigits: 1,
+    ).format(amount);
+  }
+
+  /// An amount as text for an input field: at most two decimals, and no
+  /// trailing ".0" or binary-float noise such as 82320.04999999999.
+  static String plainAmount(double amount) {
+    final rounded = (amount * 100).roundToDouble() / 100;
+    return rounded == rounded.roundToDouble()
+        ? rounded.toStringAsFixed(0)
+        : rounded.toStringAsFixed(2);
   }
 }

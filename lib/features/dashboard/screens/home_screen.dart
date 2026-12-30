@@ -105,9 +105,10 @@ class _HomeScreenState extends State<HomeScreen> {
       // Emergency fund
       final emergencyMonths = await _repo!.getEmergencyFundMonths();
 
-      // Budget
-      final budgets = await _repo!.getAllBudgets();
-      final budgetTotal = budgets.fold(0.0, (sum, b) => sum + b.limitAmount);
+      // Budget: the same month the income and spending figures are for, and
+      // only spending in budgeted categories. Summing every stored budget
+      // row made "Budget Used" shrink with each month on record.
+      final budget = await _repo!.getBudgetMonth(period.year, period.month);
 
       // Recent transactions
       final transactions = await _repo!.getAllTransactions();
@@ -162,8 +163,8 @@ class _HomeScreenState extends State<HomeScreen> {
         _expenseSeries = expenseSeries;
         _incomeSeries = incomeSeries;
         _emergencyFundMonths = emergencyMonths;
-        _budgetTotal = budgetTotal;
-        _budgetUsed = expenses;
+        _budgetTotal = budget.totalLimit;
+        _budgetUsed = budget.totalSpent;
         _recentTransactions = recentTx;
         _activeGoals = activeGoals;
         _assetAllocation = allocation;
@@ -237,6 +238,8 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ),
       actions: [
+        IconButton(icon: Icon(CupertinoIcons.envelope_badge, color: WoColors.gold),
+          tooltip: 'Finance inbox', onPressed: () => context.push('/finance-inbox')),
         IconButton(
           icon: Icon(CupertinoIcons.sparkles, color: WoColors.gold),
           tooltip: 'Ask WealthOrbit AI',
@@ -383,8 +386,11 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildFinancialHealth() {
-    final budgetProgress = _budgetTotal > 0 ? (_budgetUsed / _budgetTotal).clamp(0.0, 1.0) : 0.0;
-    
+    final hasBudget = _budgetTotal > 0;
+    // The label shows the real percentage (it can pass 100); the bar is capped.
+    final budgetRatio = hasBudget ? (_budgetUsed / _budgetTotal).clamp(0.0, 9.99) : 0.0;
+    final budgetProgress = budgetRatio.clamp(0.0, 1.0);
+
     return SliverToBoxAdapter(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
@@ -396,7 +402,7 @@ class _HomeScreenState extends State<HomeScreen> {
               children: [
                 Expanded(child: _buildHealthCard('Emergency Fund', '$_emergencyFundMonths months', CupertinoIcons.shield_fill, WoColors.mint, _emergencyFundMonths >= 6 ? 1.0 : _emergencyFundMonths / 6)),
                 const SizedBox(width: 14),
-                Expanded(child: _buildHealthCard('Budget Used', '${(budgetProgress * 100).toStringAsFixed(0)}%', CupertinoIcons.chart_pie_fill, budgetProgress > 0.9 ? WoColors.red : WoColors.blue, budgetProgress)),
+                Expanded(child: _buildHealthCard(hasBudget ? 'Budget Used' : 'No budget set', hasBudget ? '${(budgetRatio * 100).toStringAsFixed(0)}%' : '—', CupertinoIcons.chart_pie_fill, budgetRatio > 0.9 ? WoColors.red : WoColors.blue, budgetProgress)),
               ],
             ),
           ],
@@ -532,10 +538,15 @@ class _HomeScreenState extends State<HomeScreen> {
 
   String _assetTypeLabel(String type) {
     const labels = {
-      'real_estate': 'Real Estate', 'mutual_fund': 'Mutual Funds', 'stock': 'Stocks',
-      'ppf': 'PPF', 'nps': 'NPS', 'fd': 'Fixed Deposit', 'gold': 'Gold',
+      // The keys the asset screens store (plural), plus the older singular forms.
+      'real_estate': 'Real Estate',
+      'mutual_funds': 'Mutual Funds', 'mutual_fund': 'Mutual Funds',
+      'stocks': 'Stocks', 'stock': 'Stocks',
+      'fixed_deposit': 'Fixed Deposits', 'fd': 'Fixed Deposits',
+      'ppf': 'PPF', 'nps': 'NPS', 'gold': 'Gold',
+      'crypto': 'Crypto', 'other': 'Other',
     };
-    return labels[type] ?? type;
+    return labels[type] ?? type.replaceAll('_', ' ');
   }
 
   Widget _buildNetWorthTrend() {
@@ -543,6 +554,19 @@ class _HomeScreenState extends State<HomeScreen> {
     final spots = <FlSpot>[
       for (int i = 0; i < _netWorthTrend.length; i++) FlSpot(i.toDouble(), _netWorthTrend[i].netWorth),
     ];
+    final first = _netWorthTrend.first;
+    final last = _netWorthTrend.last;
+    final change = last.netWorth - first.netWorth;
+    // Explicit bounds with headroom: a flat series otherwise has no range.
+    var low = first.netWorth;
+    var high = first.netWorth;
+    for (final s in _netWorthTrend) {
+      if (s.netWorth < low) low = s.netWorth;
+      if (s.netWorth > high) high = s.netWorth;
+    }
+    final span = high - low;
+    final pad = span > 0 ? span * 0.12 : (high.abs() * 0.05 + 1);
+    final monthLabel = DateFormat('MMM yyyy');
     return SliverToBoxAdapter(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
@@ -552,11 +576,21 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Net Worth Trend', style: _sectionStyle()),
+              Row(
+                children: [
+                  Expanded(child: Text('Net Worth Trend', style: _sectionStyle())),
+                  Text(
+                    '${change >= 0 ? '+' : '−'}${CurrencyUtils.formatCompact(change.abs(), _base)}',
+                    style: WoText.num(color: change >= 0 ? WoColors.mint : WoColors.red, size: 13),
+                  ),
+                ],
+              ),
               const SizedBox(height: 16),
               SizedBox(
                 height: 120,
                 child: LineChart(LineChartData(
+                  minY: low - pad,
+                  maxY: high + pad,
                   gridData: const FlGridData(show: false),
                   titlesData: const FlTitlesData(show: false),
                   borderData: FlBorderData(show: false),
@@ -564,6 +598,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     LineChartBarData(
                       spots: spots,
                       isCurved: true,
+                      // A sharp month-on-month change must not bulge past the data.
+                      preventCurveOverShooting: true,
                       color: WoColors.gold,
                       barWidth: 3,
                       dotData: const FlDotData(show: false),
@@ -571,6 +607,15 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ],
                 )),
+              ),
+              const SizedBox(height: 8),
+              // Say which months the line covers; it had no labels at all.
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(monthLabel.format(first.date), style: WoText.caption(color: WoColors.textLo)),
+                  Text(monthLabel.format(last.date), style: WoText.caption(color: WoColors.textLo)),
+                ],
               ),
             ],
           ),

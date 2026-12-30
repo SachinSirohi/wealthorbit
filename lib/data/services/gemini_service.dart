@@ -1,5 +1,7 @@
+import '../../core/statement_document.dart';
 import 'dart:async';
 import 'dart:convert';
+import '../../core/transaction_semantics.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'secure_vault.dart';
@@ -66,6 +68,9 @@ class GeminiService {
   /// Closing balance reported by the most recent parseStatementText call
   /// (null when the statement didn't state one).
   static double? lastClosingBalance;
+  static double? lastOpeningBalance;
+  static String? lastBankStatementDate;
+  static String? lastBankCurrency;
 
   /// Write the built-in key if none is stored, or if the stored key is a
   /// leftover Google Gemini key (`AIza…`) that this build no longer uses.
@@ -187,8 +192,11 @@ class GeminiService {
         '(${statementText.length} chars)');
 
     final merged = <Map<String, dynamic>>[];
-    final seen = <String>{};
+    final seen = <String, int>{};
     double? closing;
+    double? opening;
+    String? closingDate;
+    String? statementCurrency;
     Object? lastError;
     var succeeded = 0;
 
@@ -199,12 +207,21 @@ class GeminiService {
         // The closing balance is usually printed in the summary block at the
         // top; fall back to any later window that reports one.
         closing ??= lastClosingBalance;
+        opening ??= lastOpeningBalance;
+        closingDate ??= lastBankStatementDate;
+        statementCurrency ??= lastBankCurrency;
+        final occurrences = <String, int>{};
         for (final row in rows) {
           // Overlapping windows re-emit boundary lines — key them so a
           // transaction is not imported twice.
-          final key = '${row['date']}|${row['amount']}|'
+          final key = '${row['date']}|${row['type']}|${row['amount']}|'
               '${(row['description'] ?? '').toString().toLowerCase().trim()}';
-          if (seen.add(key)) merged.add(row);
+          final occurrence = (occurrences[key] ?? 0) + 1;
+          occurrences[key] = occurrence;
+          if (occurrence > (seen[key] ?? 0)) merged.add(row);
+        }
+        for (final entry in occurrences.entries) {
+          if (entry.value > (seen[entry.key] ?? 0)) seen[entry.key] = entry.value;
         }
       } catch (e) {
         lastError = e;
@@ -214,7 +231,7 @@ class GeminiService {
 
     // Only fail the statement outright if EVERY window failed; a partial
     // read is still worth importing, and the queue records the shortfall.
-    if (succeeded == 0) {
+    if (succeeded != windows.length) {
       throw Exception('Failed to parse statement: ${lastError ?? 'no windows succeeded'}');
     }
     if (succeeded < windows.length) {
@@ -222,6 +239,9 @@ class GeminiService {
     }
 
     lastClosingBalance = closing;
+    lastOpeningBalance = opening;
+    lastBankStatementDate = closingDate;
+    lastBankCurrency = statementCurrency;
     return merged;
   }
 
@@ -236,12 +256,8 @@ class GeminiService {
       if (end >= text.length) break;
       start = end - statementChunkOverlap;
     }
-    if (windows.length == statementMaxChunks) {
-      final covered = statementMaxChunks * statementChunkChars;
-      if (text.length > covered) {
-        debugPrint('⚠️ Statement is ${text.length} chars — only the first '
-            '~$covered were read (window cap reached)');
-      }
+    if (start + statementChunkChars < text.length) {
+      throw const FormatException('Statement exceeds extraction capacity; split the document before importing.');
     }
     return windows;
   }
@@ -259,7 +275,7 @@ class GeminiService {
 Extract every transaction from the bank statement below.
 
 Return ONE JSON object, no markdown:
-{"cb":<closing balance or null>,"cur":"<ISO currency code>","t":[[date,desc,amount,kind,cat],...]}
+{"ob":<opening balance or null>,"asof":"<actual statement closing date YYYY-MM-DD or null>","cb":<closing balance or null>,"cur":"<ISO currency code>","t":[[date,desc,amount,kind,cat],...]}
 
 Each transaction is a 5-element ARRAY, not an object:
   date   "YYYY-MM-DD"
@@ -282,6 +298,9 @@ Rules:
 1. Every debit is kind "e"; every credit is kind "i". Amounts stay positive.
 2. "cb" is the statement's closing/final balance, or null if not stated.
    On a credit card statement that is the total amount due / total to pay.
+   Use a NEGATIVE cb/ob for a card credit balance (overpayment), positive for debt.
+   "ob" is the stated opening balance. "asof" is the actual closing date,
+   not the last transaction date or email date. Never infer missing fields.
 3. "cur" is the statement currency (INR, AED, USD...), from the header.
 4. Include EVERY transaction line. Do not summarise or omit any.
 5. Output JSON only. No markdown, no commentary.
@@ -300,11 +319,17 @@ $clipped
       );
       final decoded = _decodeJson(jsonText);
       lastClosingBalance = null;
+      lastOpeningBalance = null;
+      lastBankStatementDate = null;
+      lastBankCurrency = null;
       if (decoded is! Map) return [];
 
       lastClosingBalance = (decoded['cb'] as num?)?.toDouble() ??
           (decoded['closing_balance'] as num?)?.toDouble();
       final currency = (decoded['cur'] ?? decoded['currency'])?.toString();
+      lastOpeningBalance = (decoded['ob'] as num?)?.toDouble();
+      lastBankStatementDate = decoded['asof']?.toString();
+      lastBankCurrency = currency;
 
       final rows = (decoded['t'] as List?) ?? (decoded['transactions'] as List?);
       if (rows == null) return [];
@@ -330,9 +355,9 @@ $clipped
   /// Turn `[date, desc, amount, kind, cat]` into the map shape the rest of
   /// the app consumes, deriving merchant and transaction class locally.
   static Map<String, dynamic>? _expandCompactRow(List row, String? currency) {
-    if (row.length < 4) return null;
+    if (row.length < 4) throw const FormatException('Incomplete transaction row.');
     final amount = (row[2] as num?)?.toDouble();
-    if (amount == null) return null;
+    if (amount == null) throw const FormatException('Missing transaction amount.');
     final date = row[0]?.toString() ?? '';
     final description = row[1]?.toString() ?? '';
     final kind = row[3]?.toString().toLowerCase() ?? 'e';
@@ -370,10 +395,11 @@ $clipped
   /// Coarse transaction class, used by the import guards: a card payment or a
   /// salary credit is legitimately far larger than the lines around it and
   /// must not be discarded as a peer outlier.
+  static String classifyTransaction(String description, String type) => _classifyDescription(description,type);
+
   static String _classifyDescription(String description, String type) {
     final s = description.toLowerCase();
-    if (RegExp(r'credit card|card payment|cc payment|bill pay|payment received')
-        .hasMatch(s)) {
+    if (TransactionSemantics.isCardPayment(s)) {
       return 'cc_payment';
     }
     if (RegExp(r'\bsip\b|mutual fund|zerodha|groww|invest').hasMatch(s)) {
@@ -399,7 +425,7 @@ $clipped
   /// throughput reason as bank statements. Each returned map carries
   /// `symbol`, `name`, `isin`, `quantity`, `price`, `value`, `kind`.
   static Future<List<Map<String, dynamic>>> parseBrokerageStatement(
-      String statementText) async {
+      String statementText, {DateTime? deadline}) async {
     if (!_ready && !await initialize()) {
       throw Exception('AI is not configured. Add your API key in Settings.');
     }
@@ -409,15 +435,23 @@ $clipped
     final seen = <String>{};
     double? portfolio;
     String? asOf;
+    String? currency;
+    bool complete = false;
     Object? lastError;
     var succeeded = 0;
 
     for (var i = 0; i < windows.length; i++) {
+      final remaining = deadline?.difference(DateTime.now()) ?? const Duration(minutes: 5);
+      if (remaining < const Duration(seconds: 35)) {
+        throw const ExtractionDeferred('Holdings extraction paused at the background deadline.');
+      }
       try {
-        final result = await _parseBrokerageWindow(windows[i]);
+        final result = await _parseBrokerageWindow(windows[i]).timeout(remaining - const Duration(seconds: 15));
         succeeded++;
         portfolio ??= result.portfolioValue;
         asOf ??= result.asOf;
+        currency ??= result.currency;
+        complete = complete || result.complete;
         for (final h in result.holdings) {
           // Overlapping windows re-emit boundary rows; key on ISIN when the
           // statement prints one (CAS always does), else on the symbol.
@@ -426,33 +460,39 @@ $clipped
               : 'sym:${(h['symbol'] ?? h['name'] ?? '').toString().toLowerCase()}';
           if (seen.add(key)) merged.add(h);
         }
+      } on TimeoutException {
+        rethrow;
       } catch (e) {
         lastError = e;
         debugPrint('⚠️ Brokerage window ${i + 1}/${windows.length} failed: $e');
       }
     }
 
-    if (succeeded == 0) {
+    if (succeeded != windows.length) {
       throw Exception(
           'Failed to parse brokerage statement: ${lastError ?? 'no windows succeeded'}');
     }
     lastClosingBalance = portfolio;
     lastStatementDate = asOf;
+    lastHoldingCurrency = currency;
+    lastHoldingsComplete = complete;
     return merged;
   }
 
   /// "As of" date reported by the most recent brokerage parse (ISO date), if
   /// the statement stated one.
   static String? lastStatementDate;
+  static String? lastHoldingCurrency;
+  static bool lastHoldingsComplete = false;
 
-  static Future<({List<Map<String, dynamic>> holdings, double? portfolioValue, String? asOf})>
+  static Future<({List<Map<String, dynamic>> holdings, double? portfolioValue, String? asOf, String? currency, bool complete})>
       _parseBrokerageWindow(String clipped) async {
     final prompt = '''
 Extract every HOLDING from the brokerage / demat / mutual fund statement below
 (Zerodha, Groww, Upstox, CDSL/NSDL CAS, CAMS, KFintech, NPS).
 
 Return ONE JSON object, no markdown:
-{"pv":<total portfolio value or null>,"cur":"<ISO currency>","asof":"YYYY-MM-DD or null","h":[[symbol,name,isin,qty,price,value,kind],...]}
+{"complete":<true only for a full positions snapshot, false for trades or partial extracts>,"pv":<total portfolio value or null>,"cur":"<ISO currency>","asof":"YYYY-MM-DD or null","h":[[symbol,name,isin,qty,price,value,kind],...]}
 
 Each holding is a 7-element ARRAY, not an object:
   symbol  trading symbol or scheme short name (e.g. "INFY", "TCS", "HDFC Flexi Cap")
@@ -481,7 +521,7 @@ $clipped
       timeout: statementTimeout,
     );
     final decoded = _decodeJson(jsonText);
-    if (decoded is! Map) return (holdings: <Map<String, dynamic>>[], portfolioValue: null, asOf: null);
+    if (decoded is! Map) return (holdings: <Map<String, dynamic>>[], portfolioValue: null, asOf: null, currency: null, complete: false);
 
     final portfolio = (decoded['pv'] as num?)?.toDouble() ??
         (decoded['portfolio_value'] as num?)?.toDouble();
@@ -493,12 +533,14 @@ $clipped
       if (row is Map) {
         // Tolerate the older object shape.
         final m = row.cast<String, dynamic>();
+        m['currency'] ??= decoded['cur'];
         m['kind'] = _normalizeHoldingKind(m['kind']?.toString());
         out.add(m);
       } else if (row is List && row.length >= 6) {
         final value = (row[5] as num?)?.toDouble();
         if (value == null) continue;
         out.add({
+          'currency': decoded['cur'],
           'symbol': row[0]?.toString(),
           'name': row[1]?.toString(),
           'isin': row[2]?.toString(),
@@ -509,7 +551,7 @@ $clipped
         });
       }
     }
-    return (holdings: out, portfolioValue: portfolio, asOf: asOf);
+    return (holdings: out, portfolioValue: portfolio, asOf: asOf, currency: decoded['cur']?.toString(), complete: decoded['complete'] == true);
   }
 
   /// Map the model's kind code onto the Asset `type` values the app uses.
@@ -738,6 +780,23 @@ Rules:
       return false;
     }
     return true;
+  }
+
+  /// Finance inbox uses the configured Gemini provider with Qwen fallback.
+  static Future<Map<String, dynamic>> extractFinanceMail(String prompt, Duration timeout) async {
+    await seedDefaultKey();
+    final text = await _complete(user: prompt, jsonMode: true, temperature: 0,
+      maxTokens: 5000, timeout: timeout).timeout(timeout);
+    final decoded = _decodeJson(text);
+    if (decoded is! Map) throw const FormatException('Finance AI returned invalid JSON.');
+    return Map<String, dynamic>.from(decoded);
+  }
+
+  static Future<Map<String,dynamic>> extractDocumentChunk(String prompt, Duration timeout) async {
+    final decoded = _decodeJson(await _complete(user:prompt,jsonMode:true,temperature:0,
+      maxTokens:7000,timeout:timeout));
+    if(decoded is! Map) throw const FormatException('Expected a document extraction object.');
+    return Map<String,dynamic>.from(decoded);
   }
 
   /// Every completion in the app goes through here: Gemini first, Qwen as

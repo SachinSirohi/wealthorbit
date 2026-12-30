@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'core/amount_sanity.dart';
+import 'core/statement_backlog.dart';
 import 'core/theme/wo_design.dart';
 import 'data/services/secure_vault.dart';
 import 'data/services/notification_service.dart';
@@ -37,12 +38,14 @@ void main() async {
   }
 
   // Set system UI overlay style
-  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
-    statusBarColor: Colors.transparent,
-    statusBarIconBrightness: Brightness.dark,
-    systemNavigationBarColor: Color(0xFFF5F6FA),
-    systemNavigationBarIconBrightness: Brightness.dark,
-  ));
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: Brightness.dark,
+      systemNavigationBarColor: Color(0xFFF5F6FA),
+      systemNavigationBarIconBrightness: Brightness.dark,
+    ),
+  );
 
   // Initialize local notifications (used by background tasks & insights)
   try {
@@ -70,7 +73,9 @@ void main() async {
               await repo.updateStatementQueueStatus(item.id, 'pending');
             }
           }
-          await BackgroundService.executeNow(BackgroundService.statementProcessingTask);
+          await BackgroundService.executeNow(
+            BackgroundService.statementProcessingTask,
+          );
           await repo.setAppSetting('catchup_sync_v402', 'true');
         }
       } catch (e) {
@@ -102,8 +107,10 @@ void main() async {
       (m) => m.name == savedTheme,
       orElse: () => WoThemeMode.system,
     );
-    WoTheme.apply(mode,
-        WidgetsBinding.instance.platformDispatcher.platformBrightness);
+    WoTheme.apply(
+      mode,
+      WidgetsBinding.instance.platformDispatcher.platformBrightness,
+    );
 
     // Data maintenance: merge per-sender duplicate accounts & sources, and
     // retype credit-card accounts (idempotent, cheap — run every launch).
@@ -149,7 +156,9 @@ void main() async {
         await repo.clearAllAnchors();
         final n = await repo.requeueNewestPerSource();
         await repo.setAppSetting('name_unknown_sources_v4140', 'true');
-        debugPrint('🏷️ Named $named source(s); $n statement(s) re-queued to re-anchor');
+        debugPrint(
+          '🏷️ Named $named source(s); $n statement(s) re-queued to re-anchor',
+        );
       }
     } catch (e) {
       debugPrint('name_unknown_sources_v4140 skipped: $e');
@@ -191,8 +200,10 @@ void main() async {
         final fixed = await repo.repairMiscardedAccounts();
         final requeued = await repo.requeueFailedStatements();
         await repo.setAppSetting('pipeline_repair_v410', 'true');
-        debugPrint('🩹 Pipeline repair: $fixed account(s) retyped, '
-            '$requeued statement(s) re-queued');
+        debugPrint(
+          '🩹 Pipeline repair: $fixed account(s) retyped, '
+          '$requeued statement(s) re-queued',
+        );
       }
     } catch (e) {
       debugPrint('pipeline_repair_v410 skipped: $e');
@@ -248,9 +259,11 @@ void main() async {
         final categorised = await repo.autoCategoriseUncategorised();
         final requeued = await repo.requeueCompletedStatements();
         await repo.setAppSetting('ledger_rebuild_v430', 'true');
-        debugPrint('🧱 Ledger rebuild: $mapped source(s) mapped, '
-            '$brokerage brokerage row(s) quarantined, '
-            '$categorised categorised, $requeued statement(s) re-queued');
+        debugPrint(
+          '🧱 Ledger rebuild: $mapped source(s) mapped, '
+          '$brokerage brokerage row(s) quarantined, '
+          '$categorised categorised, $requeued statement(s) re-queued',
+        );
       }
     } catch (e) {
       debugPrint('ledger_rebuild_v430 skipped: $e');
@@ -266,8 +279,10 @@ void main() async {
         final superseded = await repo.quarantineAllStatementTransactions();
         final requeued = await repo.requeueCompletedStatements();
         await repo.setAppSetting('clean_rebuild_v442', 'true');
-        debugPrint('🧱 Clean rebuild: $superseded row(s) quarantined, '
-            '$requeued statement(s) re-queued');
+        debugPrint(
+          '🧱 Clean rebuild: $superseded row(s) quarantined, '
+          '$requeued statement(s) re-queued',
+        );
       }
     } catch (e) {
       debugPrint('clean_rebuild_v442 skipped: $e');
@@ -278,7 +293,27 @@ void main() async {
     // rows already on file — re-extraction only fixes what it re-reads.
     // Cheap and idempotent, so it runs every launch.
     try {
-      await repo.reclassifyCardCredits();
+      final future = await repo.quarantineFutureTransactions();
+      final detached = await repo.detachNonFinancialSources();
+      if (!await repo.getBoolSetting('gmail_all_mail_backfill_v418')) {
+        await repo.removeAppSetting(StatementBacklog.enqueuedFlagKey);
+        await repo.setAppSetting('gmail_all_mail_backfill_v418', 'true');
+        debugPrint('📬 Archived statement backfill enabled');
+      }
+      final holdingsRetry = await repo.requeueFailuresMatching(
+        'complete holdings snapshot does not match',
+      );
+      final renamed = await repo.normalizeCardAccountNames();
+      final repaired = await repo.reclassifyCardCredits();
+      final matched = await repo.detectClassedTransfers();
+      if (future + detached + holdingsRetry + renamed + repaired + matched >
+          0) {
+        debugPrint(
+          '🧹 Startup ledger repair: future=$future sources=$detached '
+          'holdingsRetry=$holdingsRetry labels=$renamed '
+          'payments=$repaired matched=$matched',
+        );
+      }
     } catch (e) {
       debugPrint('reclassifyCardCredits skipped: $e');
     }
@@ -291,7 +326,9 @@ void main() async {
       if (!await repo.getBoolSetting('requeue_false_empty_v452')) {
         final n = await repo.requeueFalselyEmptyStatements();
         await repo.setAppSetting('requeue_false_empty_v452', 'true');
-        if (n > 0) debugPrint('♻️ Re-opened $n statement(s) closed as already-imported');
+        if (n > 0) {
+          debugPrint('♻️ Re-opened $n statement(s) closed as already-imported');
+        }
       }
     } catch (e) {
       debugPrint('requeue_false_empty_v452 skipped: $e');
@@ -303,7 +340,9 @@ void main() async {
       if (!await repo.getBoolSetting('requeue_pk_failures_v461')) {
         final n = await repo.requeueFailuresMatching('unique constraint');
         await repo.setAppSetting('requeue_pk_failures_v461', 'true');
-        if (n > 0) debugPrint('♻️ Re-opened $n statement(s) lost to a key collision');
+        if (n > 0) {
+          debugPrint('♻️ Re-opened $n statement(s) lost to a key collision');
+        }
       }
     } catch (e) {
       debugPrint('requeue_pk_failures_v461 skipped: $e');
@@ -318,8 +357,10 @@ void main() async {
         final superseded = await repo.quarantineAllStatementTransactions();
         final requeued = await repo.requeueCompletedStatements();
         await repo.setAppSetting('route_by_kind_v470', 'true');
-        debugPrint('🔀 Re-route rebuild: $superseded row(s) set aside, '
-            '$requeued statement(s) re-queued');
+        debugPrint(
+          '🔀 Re-route rebuild: $superseded row(s) set aside, '
+          '$requeued statement(s) re-queued',
+        );
       }
     } catch (e) {
       debugPrint('route_by_kind_v470 skipped: $e');
@@ -334,8 +375,10 @@ void main() async {
         final superseded = await repo.quarantineAllStatementTransactions();
         final requeued = await repo.requeueCompletedStatements();
         await repo.setAppSetting('savings_pots_rebuild_v480', 'true');
-        debugPrint('🪣 Pot rebuild: $superseded row(s) set aside, '
-            '$requeued statement(s) re-queued');
+        debugPrint(
+          '🪣 Pot rebuild: $superseded row(s) set aside, '
+          '$requeued statement(s) re-queued',
+        );
       }
     } catch (e) {
       debugPrint('savings_pots_rebuild_v480 skipped: $e');
@@ -352,8 +395,10 @@ void main() async {
         final superseded = await repo.quarantineAllStatementTransactions();
         final requeued = await repo.requeueCompletedStatements();
         await repo.setAppSetting('kind_markers_rebuild_v490', 'true');
-        debugPrint('🧭 Routing rebuild: $superseded row(s) set aside, '
-            '$requeued statement(s) re-queued');
+        debugPrint(
+          '🧭 Routing rebuild: $superseded row(s) set aside, '
+          '$requeued statement(s) re-queued',
+        );
       }
     } catch (e) {
       debugPrint('kind_markers_rebuild_v490 skipped: $e');
@@ -371,8 +416,10 @@ void main() async {
         final superseded = await repo.quarantineAllStatementTransactions();
         final requeued = await repo.requeueCompletedStatements();
         await repo.setAppSetting('narration_rebuild_v4100', 'true');
-        debugPrint('📝 Narration rebuild: $superseded row(s) set aside, '
-            '$requeued statement(s) re-queued');
+        debugPrint(
+          '📝 Narration rebuild: $superseded row(s) set aside, '
+          '$requeued statement(s) re-queued',
+        );
       }
     } catch (e) {
       debugPrint('narration_rebuild_v4100 skipped: $e');
@@ -458,6 +505,9 @@ class WealthOrbitApp extends StatefulWidget {
 class _WealthOrbitAppState extends State<WealthOrbitApp>
     with WidgetsBindingObserver {
   late bool _unlocked = !widget.biometricEnabled;
+  late final _router = AppRouter.createRouter(
+    onboardingComplete: widget.onboardingComplete,
+  );
 
   @override
   void initState() {
@@ -470,6 +520,7 @@ class _WealthOrbitAppState extends State<WealthOrbitApp>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     WoTheme.revision.removeListener(_onThemeChanged);
+    _router.dispose();
     super.dispose();
   }
 
@@ -481,18 +532,25 @@ class _WealthOrbitAppState extends State<WealthOrbitApp>
   @override
   void didChangePlatformBrightness() {
     // Follow OS theme when in System mode.
-    WoTheme.apply(WoTheme.mode,
-        WidgetsBinding.instance.platformDispatcher.platformBrightness);
+    WoTheme.apply(
+      WoTheme.mode,
+      WidgetsBinding.instance.platformDispatcher.platformBrightness,
+    );
   }
 
   void _syncSystemChrome() {
-    SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
-      statusBarColor: Colors.transparent,
-      statusBarIconBrightness: WoTheme.isDark ? Brightness.light : Brightness.dark,
-      systemNavigationBarColor: WoColors.bg,
-      systemNavigationBarIconBrightness:
-          WoTheme.isDark ? Brightness.light : Brightness.dark,
-    ));
+    SystemChrome.setSystemUIOverlayStyle(
+      SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: WoTheme.isDark
+            ? Brightness.light
+            : Brightness.dark,
+        systemNavigationBarColor: WoColors.bg,
+        systemNavigationBarIconBrightness: WoTheme.isDark
+            ? Brightness.light
+            : Brightness.dark,
+      ),
+    );
   }
 
   @override
@@ -505,33 +563,39 @@ class _WealthOrbitAppState extends State<WealthOrbitApp>
         brightness: WoTheme.isDark ? Brightness.dark : Brightness.light,
         primaryColor: WoColors.gold,
         scaffoldBackgroundColor: WoColors.bg,
-        colorScheme: (WoTheme.isDark ? const ColorScheme.dark() : const ColorScheme.light()).copyWith(
-          primary: WoColors.gold,
-          secondary: WoColors.indigo,
-          surface: WoColors.surface,
-          error: WoColors.red,
-        ),
+        colorScheme:
+            (WoTheme.isDark
+                    ? const ColorScheme.dark()
+                    : const ColorScheme.light())
+                .copyWith(
+                  primary: WoColors.gold,
+                  secondary: WoColors.indigo,
+                  surface: WoColors.surface,
+                  error: WoColors.red,
+                ),
         textTheme: GoogleFonts.poppinsTextTheme(
           (WoTheme.isDark ? ThemeData.dark() : ThemeData.light()).textTheme,
         ),
-        appBarTheme: AppBarTheme(
-          backgroundColor: WoColors.bg,
-          elevation: 0,
-        ),
-        datePickerTheme: DatePickerThemeData(
-          backgroundColor: WoColors.surface,
-        ),
+        appBarTheme: AppBarTheme(backgroundColor: WoColors.bg, elevation: 0),
+        datePickerTheme: DatePickerThemeData(backgroundColor: WoColors.surface),
         snackBarTheme: SnackBarThemeData(
           backgroundColor: WoColors.surfaceHi,
-          contentTextStyle: GoogleFonts.inter(color: WoColors.textHi, fontSize: 13),
+          contentTextStyle: GoogleFonts.inter(
+            color: WoColors.textHi,
+            fontSize: 13,
+          ),
           behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
         ),
       ),
-      routerConfig: AppRouter.createRouter(onboardingComplete: widget.onboardingComplete),
+      routerConfig: _router,
       builder: (context, child) {
         if (_unlocked) return child ?? const SizedBox.shrink();
-        return AppLockScreen(onUnlocked: () => setState(() => _unlocked = true));
+        return AppLockScreen(
+          onUnlocked: () => setState(() => _unlocked = true),
+        );
       },
     );
   }

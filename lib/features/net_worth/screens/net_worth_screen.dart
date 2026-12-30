@@ -32,6 +32,8 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
   Map<String, double> _assetBreakdown = {};
   // Per-asset value already converted into the base currency (for sorting).
   Map<String, double> _assetBaseValue = {};
+  // Accounts whose balance is kept out of the totals above.
+  Set<String> _untrustedAccountIds = {};
 
   @override
   void initState() {
@@ -70,8 +72,19 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
 
       final assets = await _repo!.getAllAssets();
       if (!mounted) return;
-      final accounts = await _repo!.getAllAccounts();
+      final allAccounts = await _repo!.getAllAccounts();
       if (!mounted) return;
+      final untrusted = {for (final a in await _repo!.getUntrustworthyAccounts()) a.id};
+      if (!mounted) return;
+      // Largest first, by base-currency size, so the list is not just the
+      // first five rows in the table.
+      final accountBase = <String, double>{};
+      for (final a in allAccounts) {
+        accountBase[a.id] = (await _repo!.toBase(a.balance, a.currencyCode)).abs();
+      }
+      if (!mounted) return;
+      final accounts = allAccounts.where((a) => a.isActive).toList()
+        ..sort((a, b) => (accountBase[b.id] ?? 0).compareTo(accountBase[a.id] ?? 0));
 
       // Calculate breakdown by asset type — convert each holding into the base
       // currency first (assets may be in INR/AED/USD/etc.).
@@ -96,6 +109,7 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
         _accounts = accounts;
         _assetBreakdown = breakdown;
         _assetBaseValue = assetBase;
+        _untrustedAccountIds = untrusted;
         _isLoading = false;
       });
     } catch (e) {
@@ -367,6 +381,9 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
   Widget _buildAssetRow(Asset asset) {
     final gain = asset.currentValue - asset.purchaseValue;
     final isPositive = gain >= 0;
+    // Without a real cost, value minus cost is not a gain: it showed a
+    // holding's entire value as profit.
+    final costKnown = AppRepository.hasKnownCostBasis(asset);
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
@@ -387,6 +404,9 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Text(CurrencyUtils.formatCompact(asset.currentValue, asset.currencyCode), style: WoText.num(size: 13)),
+              if (!costKnown)
+                Text('Cost unknown', style: WoText.caption(color: WoColors.textLo))
+              else
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -412,8 +432,10 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const WoSectionHeader('Bank Accounts', padding: EdgeInsets.only(bottom: 12)),
-            ..._accounts.take(5).map((account) => _buildAccountRow(account)),
+            // Cards and brokerage accounts are listed here too, so this is
+            // not only "bank accounts".
+            const WoSectionHeader('Accounts', padding: EdgeInsets.only(bottom: 12)),
+            ..._accounts.map((account) => _buildAccountRow(account)),
           ],
         ),
       ).animate().fadeIn(delay: 250.ms),
@@ -421,23 +443,50 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
   }
 
   Widget _buildAccountRow(Account account) {
+    final isCard = account.type == 'credit_card';
+    final isBrokerage = account.type == 'brokerage';
+    final excluded = _untrustedAccountIds.contains(account.id);
+    // Say why a row's balance is not part of the totals above, instead of
+    // listing it as if it were.
+    final String? note = isBrokerage
+        ? 'Counted through its holdings under Assets'
+        : excluded
+            ? 'Not in the totals · no statement yet'
+            : (isCard && account.balance < 0)
+                ? 'Card debt, counted under Liabilities'
+                : account.institution;
+    final dimmed = excluded || isBrokerage;
+    final color = isCard ? WoColors.orange : (isBrokerage ? WoColors.mint : WoColors.blue);
+    final icon = isCard
+        ? CupertinoIcons.creditcard_fill
+        : (isBrokerage ? CupertinoIcons.chart_bar_fill : CupertinoIcons.building_2_fill);
+
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
         children: [
-          WoIconBubble(CupertinoIcons.creditcard_fill, color: WoColors.blue, size: 36),
+          WoIconBubble(icon, color: color, size: 36),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(account.name, style: WoText.bodyHi()),
-                if (account.institution != null)
-                  Text(account.institution!, style: WoText.caption(color: WoColors.textLo)),
+                Text(account.name, style: WoText.bodyHi(), overflow: TextOverflow.ellipsis),
+                if (note != null)
+                  Text(note, style: WoText.caption(color: WoColors.textLo)),
               ],
             ),
           ),
-          Text(CurrencyUtils.formatCompact(account.balance, account.currencyCode), style: WoText.num(size: 13)),
+          const SizedBox(width: 8),
+          Text(
+            CurrencyUtils.formatCompact(account.balance, account.currencyCode),
+            style: WoText.num(
+              size: 13,
+              color: dimmed
+                  ? WoColors.textLo
+                  : (account.balance < 0 ? WoColors.red : null),
+            ),
+          ),
         ],
       ),
     );

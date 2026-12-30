@@ -4,17 +4,21 @@ A personal finance app for people whose money lives in more than one country —
 
 It reads your bank and card statements straight from your inbox, turns them into a single ledger, and works out net worth, cash flow, savings rate and emergency-fund runway across currencies.
 
-**Current release:** [v4.14.1](https://github.com/SachinSirohi/wealthorbit/releases/latest) · Android · Flutter
+**Source version:** 4.17.0 (unreleased finance inbox, extraction and accounting changes; see [ACCOUNTING.md](ACCOUNTING.md)).
+
+**Published release:** [v4.14.1](https://github.com/SachinSirohi/wealthorbit/releases/latest) · Android · Flutter
 
 ---
 
 ## What it does
 
-**Statement import** — connects to your mailbox over IMAP, finds statement emails from the last three years, opens the PDFs (trying your saved passwords), and extracts every transaction with an LLM. Card statements and account statements from the same bank are told apart by reading the document, so each lands in the right account.
+**Statement import** — connects to your mailbox over IMAP, finds statement emails from the last three years, opens the PDFs (trying your saved passwords), and extracts account sections with an LLM. Every PDF attachment is considered, including inline PDFs. Combined statements keep current accounts, credit cards and named Saving Spaces separate, with their own currency and dated closing balance. Interrupted bank-statement extraction resumes from saved windows; incomplete or unreadable content is surfaced for review.
+
+**Finance inbox** — daily analysis of new email bodies and PDF attachments using your configured AI (Gemini first, Qwen fallback). Tracks policy premiums, SIPs, bills, subscriptions and important actions separately from the ledger. Includes payment reminders, a daily summary, source-email links, manual corrections and 7/30/90-day payment totals. Open the envelope icon on Home. Gmail scanning includes All Mail; other providers use INBOX. See the implementation notes in [ACCOUNTING.md](ACCOUNTING.md).
 
 **Accounts and balances** — every account is anchored to the closing balance its latest statement reports, so the balance you see is the bank's number, not a running total that drifts. Credit cards, savings pots (Wio Saving Spaces and similar) and brokerage accounts are modelled separately.
 
-**Reconciliation** — own-account transfers, card repayments, broker funding, ATM withdrawals and EMI instalments are recognised so they count as neither income nor spending. Cross-currency transfers credit the destination in its own currency and book the FX difference as a fee.
+**Reconciliation** — unambiguous, evidenced own-account transfers and card repayments are excluded from income and spending. FX transfers retain actual sent/received amounts without inventing fees. Manual payment duplicates are suppressed, refunds reduce spending, and loan principal/interest can be split explicitly. AI matches require review.
 
 **Dashboard and coach** — net worth, cash flow by month, savings rate, budget use and emergency fund, plus a monthly financial-health report written by an LLM from numbers the app computes itself. The coach refuses to score a month that has too little data.
 
@@ -33,6 +37,7 @@ Being precise about this matters more than sounding reassuring.
 | Your ledger (accounts, transactions, balances) | Stays on the device, in a local SQLite database. **The database is not encrypted.** |
 | API keys, email app password, PDF passwords | Stay on the device, in the platform keystore via `flutter_secure_storage` (encrypted). |
 | **Statement text** | **Sent to an LLM for extraction** — Google Gemini first, and a self-hosted Qwen endpoint (`llm.edgenroots.org`) for any request Gemini cannot serve. |
+| Finance inbox email bodies and extracted PDF text | Sent to your configured Gemini engine, with self-hosted Qwen as a per-request fallback. Parsed obligations, evidence and processing checkpoints are stored in the local database. |
 | Coach snapshots, transfer-matching candidates | Sent to the same LLMs: monthly aggregates for the coach, and candidate transaction rows for transfer matching. |
 | Your email | Read over IMAP from the phone. Nothing is relayed through a WealthOrbit server — there isn't one. |
 
@@ -105,7 +110,7 @@ flutter analyze
 flutter test
 ```
 
-72 tests cover the import guards: amount plausibility and the outlier rule, statement date parsing across bank formats, card-versus-bank detection, savings-pot recognition, merchant categorisation, card-repayment classification, salary protection, retry classification, LLM model rotation, and the reconciliation money engine. Each encodes a rule that was once wrong and silently corrupted or discarded real data.
+102 tests cover the import guards: amount plausibility and the outlier rule, statement date parsing across bank formats, card-versus-bank detection, savings-pot recognition, merchant categorisation, card-repayment classification, salary protection, retry classification, LLM model rotation, and the reconciliation money engine. Each encodes a rule that was once wrong and silently corrupted or discarded real data.
 
 `flutter analyze` currently reports two pre-existing lint infos in `password_collection_screen.dart` and no warnings or errors.
 
@@ -138,7 +143,7 @@ lib/
   core/            import rules with no I/O: dates, amounts, statement kind,
                    savings pots, merchant categories
   data/
-    database/      Drift schema (v10) and generated code
+    database/      Drift schema (v11) and generated code
     repositories/  app_repository.dart — every read and write
     services/      IMAP, PDF, LLM router, statement processor, background
                    jobs, reconciliation, coach, diagnostics

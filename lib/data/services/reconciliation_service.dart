@@ -9,33 +9,32 @@ import 'gemini_service.dart';
 /// AI-assisted transfer / credit-card payment matching.
 ///
 /// 1. Refresh FX (rates come from FxService, never the LLM).
-/// 2. Exact-amount heuristic (same currency, ±3 days).
-/// 3. LLM graph match on leftovers; auto-apply ≥0.85, queue 0.50–0.85.
+/// 2. Unique matches supported by both statement classifications.
+/// 3. LLM candidates require user review, regardless of model confidence.
 class ReconciliationService {
   final AppRepository repository;
   ReconciliationService(this.repository);
 
-  static const autoApplyThreshold = 0.85;
   static const reviewThreshold = 0.50;
   static const maxCandidates = 80;
 
   /// Run the full matching pass. Returns a short status for UI/logs.
-  Future<String> run({int daysBack = 45}) async {
+  Future<String> run({int daysBack = 1095}) async {
     await FxService.refresh(repository);
 
-    final heuristic = await repository.detectInterAccountTransfers();
+    final heuristic = await repository.detectClassedTransfers(daysBack: daysBack);
     debugPrint('🤝 Heuristic transfers: $heuristic');
 
     // Movement rules that need no AI: statement-classed transfers (card
     // bills, own-account moves, cross-currency remittances), broker funding
     // and payouts, ATM cash, and EMI instalments against loans.
-    final classed = await repository.detectClassedTransfers();
+    const classed = 0;
     final broker = await repository.convertBrokerFunding();
     final atm = await repository.convertAtmWithdrawals();
     final emi = await repository.linkEmiPayments();
     debugPrint('🤝 Classed=$classed broker=$broker atm=$atm emi=$emi');
 
-    final appliedPatterns = await _applyLearnedPatterns(daysBack: daysBack);
+    const appliedPatterns = 0; // Learned text is candidate evidence, not proof.
     debugPrint('🤝 Pattern transfers: $appliedPatterns');
 
     final ai = await _runAiGraphMatch(daysBack: daysBack);
@@ -51,53 +50,6 @@ class ReconciliationService {
     return parts.isEmpty ? 'No new transfer matches' : parts.join(' · ');
   }
 
-  Future<int> _applyLearnedPatterns({required int daysBack}) async {
-    final patterns = await repository.getAllTransferPatterns();
-    if (patterns.isEmpty) return 0;
-    final txs = await repository.getUnmatchedIncomeExpense(daysBack: daysBack);
-    final expenses = txs.where((t) => t.type == 'expense').toList();
-    final incomes = txs.where((t) => t.type == 'income').toList();
-    final consumed = <String>{};
-    int applied = 0;
-
-    for (final out in expenses) {
-      if (consumed.contains(out.id)) continue;
-      final hay = '${out.description} ${out.merchant ?? ''}'.toLowerCase();
-      TransferPattern? hit;
-      for (final p in patterns) {
-        if (hay.contains(p.pattern)) {
-          hit = p;
-          break;
-        }
-      }
-      if (hit == null) continue;
-
-      Transaction? match;
-      for (final inc in incomes) {
-        if (consumed.contains(inc.id)) continue;
-        if (inc.accountId != hit.targetAccountId) continue;
-        if (!_amountsCompatible(out, inc)) continue;
-        if (inc.transactionDate.difference(out.transactionDate).inDays.abs() > 5) {
-          continue;
-        }
-        match = inc;
-        break;
-      }
-      if (match == null) continue;
-
-      final ok = await repository.applyTransferPair(
-        fromTxnId: out.id,
-        toTxnId: match.id,
-        kind: hit.kind,
-      );
-      if (ok) {
-        consumed..add(out.id)..add(match.id);
-        applied++;
-      }
-    }
-    return applied;
-  }
-
   Future<(int auto, int suggested)> _runAiGraphMatch({required int daysBack}) async {
     final accounts = await repository.getAllAccounts();
     if (accounts.length < 2) return (0, 0);
@@ -108,11 +60,16 @@ class ReconciliationService {
     // Never put salary in front of the matcher. Money arriving from outside
     // has no counter-leg to find, and a wrong match would delete it from
     // income entirely.
-    final candidates =
-        txs.where((t) => !AppRepository.isExternalIncome(t)).toList();
+    final pending = await repository.getPendingSuggestedMatches();
+    final proposed = {for (final p in pending) ...[p.fromTxnId, p.toTxnId]};
+    final candidates = txs.where((t) => !AppRepository.isExternalIncome(t) &&
+        !proposed.contains(t.id) && t.txnClass != 'refund' && t.categoryId != 'cat_refund').toList();
     if (candidates.length < 2) return (0, 0);
 
-    final clipped = candidates.take(maxCandidates).toList();
+    // Rotate through the backlog so the newest 80 rows cannot starve history.
+    final offset = (int.tryParse(await repository.getAppSetting('match_scan_offset') ?? '') ?? 0) % candidates.length;
+    final rotated = [...candidates.skip(offset), ...candidates.take(offset)];
+    final clipped = rotated.take(maxCandidates).toList();
     final accountPayload = accounts
         .map((a) => {
               'id': a.id,
@@ -146,7 +103,8 @@ class ReconciliationService {
       return (0, 0);
     }
 
-    int auto = 0;
+    await repository.setAppSetting('match_scan_offset', ((offset + maxCandidates) % candidates.length).toString());
+    const auto = 0;
     int suggested = 0;
     final used = <String>{};
 
@@ -167,25 +125,7 @@ class ReconciliationService {
       if (from == null || to == null) continue;
       if (!_validatePair(from, to, kind, accounts)) continue;
 
-      if (confidence >= autoApplyThreshold && kind != 'duplicate_spend') {
-        final ok = await repository.applyTransferPair(
-          fromTxnId: fromId,
-          toTxnId: toId,
-          kind: kind,
-        );
-        if (ok) {
-          used..add(fromId)..add(toId);
-          auto++;
-          final needle = _patternNeedle(from.description, from.merchant);
-          if (needle != null) {
-            await repository.upsertTransferPattern(
-              pattern: needle,
-              targetAccountId: to.accountId,
-              kind: kind,
-            );
-          }
-        }
-      } else {
+      {
         await repository.insertSuggestedMatch(SuggestedMatchesCompanion.insert(
           id: const Uuid().v4(),
           fromTxnId: fromId,
@@ -208,7 +148,9 @@ class ReconciliationService {
     List<Account> accounts,
   ) {
     if (a.accountId == b.accountId) return false;
-    if (a.type == 'transfer' || b.type == 'transfer') return false;
+    if (kHiddenStatuses.contains(a.status) || kHiddenStatuses.contains(b.status)) return false;
+    if (a.linkedTransactionId != null || b.linkedTransactionId != null) return false;
+    if (kind != 'duplicate_spend' && !((a.type == 'expense' && b.type == 'income') || (b.type == 'expense' && a.type == 'income'))) return false;
     if (a.transactionDate.difference(b.transactionDate).inDays.abs() > 5) {
       return false;
     }

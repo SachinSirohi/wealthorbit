@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:enough_mail/enough_mail.dart';
 import '../../core/statement_backlog.dart';
+import '../../core/statement_source_rules.dart';
 import '../models/discovered_source.dart';
 import 'secure_vault.dart';
 
@@ -10,7 +11,8 @@ class ImapService {
   /// lets callers sync each of several connected mailboxes.
   final EmailAccount? account;
 
-  ImapService({this.account});
+  final Duration? responseTimeout;
+  ImapService({this.account, this.responseTimeout});
 
   ImapClient? _client;
   bool _isConnecting = false;
@@ -37,7 +39,8 @@ class ImapService {
     _isConnecting = true;
     try {
       final email = account?.email ?? await SecureVault.getGmailEmail();
-      final password = account?.password ?? await SecureVault.getGmailPassword();
+      final password =
+          account?.password ?? await SecureVault.getGmailPassword();
 
       if (email == null || password == null) {
         throw Exception('Email credentials not found');
@@ -47,20 +50,24 @@ class ImapService {
       final finalPort = port ?? 993;
 
       debugPrint('🔌 Connecting to IMAP: $finalHost:$finalPort for $email');
-      
-      _client = ImapClient(isLogEnabled: false);
-      
+
+      _client = ImapClient(
+        isLogEnabled: false,
+        defaultResponseTimeout: responseTimeout,
+        defaultWriteTimeout: responseTimeout,
+      );
+
       await _client!.connectToServer(finalHost, finalPort, isSecure: true);
       await _client!.login(email, password);
-      
+
       // Select inbox immediately after login
       final mailboxes = await _client!.listMailboxes();
       final inbox = mailboxes.firstWhere(
-        (m) => m.name.toLowerCase() == 'inbox', 
-        orElse: () => mailboxes.first
+        (m) => m.name.toLowerCase() == 'inbox',
+        orElse: () => mailboxes.first,
       );
       await _client!.selectMailbox(inbox);
-      
+
       debugPrint('✅ IMAP Connected successfully');
       return true;
     } catch (e) {
@@ -98,31 +105,63 @@ class ImapService {
   /// live, and none of them are guaranteed to say "statement". Short tokens
   /// are matched at word boundaries — a bare `contains('cas')` would fire on
   /// "purchase", and `contains('nps')` on nothing useful at all.
-  static final RegExp _statementSubjectRx = RegExp(
-    r'statement|e-?statement|summary|transaction|credit card|bank|'
-    r'portfolio|holding|\bdemat\b|\bfolio\b|\bcas\b|\be-?cas\b|\bnps\b',
-  );
-
   /// Format a DateTime as an IMAP SEARCH date (e.g. `12-Jun-2024`).
   static String _imapDate(DateTime d) {
-    const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
     return '${d.day}-${months[d.month - 1]}-${d.year}';
+  }
+
+  Mailbox _statementMailbox(List<Mailbox> mailboxes) {
+    final email = (account?.email ?? '').toLowerCase();
+    if (email.endsWith('@gmail.com')) {
+      final allMail = mailboxes
+          .where((m) => m.flags.contains(MailboxFlag.all))
+          .firstOrNull;
+      if (allMail != null) return allMail;
+    }
+    return mailboxes.firstWhere(
+      (m) => m.name.toLowerCase() == 'inbox',
+      orElse: () => mailboxes.first,
+    );
   }
 
   /// Fetch `(UID ENVELOPE)` headers for a set of sequence ids, in chunks so a
   /// large 24-month result set can't blow up a single FETCH command.
-  Future<List<MimeMessage>> _fetchHeadersChunked(List<int> ids, {int cap = 2000}) async {
+  Future<List<MimeMessage>> _fetchHeadersChunked(
+    List<int> ids, {
+    int cap = 2000,
+  }) async {
     ids.sort();
     final capped = ids.length > cap ? ids.sublist(ids.length - cap) : ids;
     final out = <MimeMessage>[];
     for (var i = 0; i < capped.length; i += 200) {
-      final chunk = capped.sublist(i, i + 200 > capped.length ? capped.length : i + 200);
+      final chunk = capped.sublist(
+        i,
+        i + 200 > capped.length ? capped.length : i + 200,
+      );
       try {
         final fr = await _client!.fetchMessages(
-          MessageSequence.fromIds(chunk, isUid: false), '(UID ENVELOPE)');
+          MessageSequence.fromIds(chunk, isUid: false),
+          '(UID ENVELOPE)',
+        );
         out.addAll(fr.messages);
       } catch (e) {
-        debugPrint('⚠️ Header chunk fetch failed (${chunk.first}..${chunk.last}): $e');
+        debugPrint(
+          '⚠️ Header chunk fetch failed (${chunk.first}..${chunk.last}): $e',
+        );
       }
     }
     return out;
@@ -159,11 +198,7 @@ class ImapService {
       // Make sure the inbox is the selected mailbox for everything below.
       try {
         final mailboxes = await _client!.listMailboxes();
-        final inbox = mailboxes.firstWhere(
-          (m) => m.name.toLowerCase() == 'inbox',
-          orElse: () => mailboxes.first,
-        );
-        await _client!.selectMailbox(inbox);
+        await _client!.selectMailbox(_statementMailbox(mailboxes));
       } catch (e) {
         debugPrint('⚠️ Could not (re)select inbox: $e');
       }
@@ -183,7 +218,9 @@ class ImapService {
         debugPrint('📬 Gmail X-GM-RAW matched ${ids.length} messages');
         if (ids.isNotEmpty) {
           messages = await _fetchHeadersChunked(ids);
-          debugPrint('✅ Strategy 0a (Gmail deep search): ${messages.length} headers');
+          debugPrint(
+            '✅ Strategy 0a (Gmail deep search): ${messages.length} headers',
+          );
         }
       } catch (e) {
         debugPrint('⚠️ Strategy 0a (X-GM-RAW) unavailable: $e');
@@ -193,14 +230,21 @@ class ImapService {
       // merged. Works on any IMAP server (Outlook/Yahoo/iCloud).
       if (messages.isEmpty) {
         try {
-          final since = _imapDate(DateTime.now().subtract(Duration(days: daysBack)));
+          final since = _imapDate(
+            DateTime.now().subtract(Duration(days: daysBack)),
+          );
           final ids = <int>{};
           for (final term in [
-            'statement', 'summary', 'transaction', 'portfolio', 'holdings'
+            'statement',
+            'summary',
+            'transaction',
+            'portfolio',
+            'holdings',
           ]) {
             try {
-              final r = await _client!
-                  .searchMessages(searchCriteria: 'SINCE $since SUBJECT "$term"');
+              final r = await _client!.searchMessages(
+                searchCriteria: 'SINCE $since SUBJECT "$term"',
+              );
               ids.addAll(r.matchingSequence?.toList() ?? const <int>[]);
             } catch (e) {
               debugPrint('⚠️ SEARCH "$term" failed: $e');
@@ -209,7 +253,9 @@ class ImapService {
           debugPrint('📬 IMAP SEARCH matched ${ids.length} messages');
           if (ids.isNotEmpty) {
             messages = await _fetchHeadersChunked(ids.toList());
-            debugPrint('✅ Strategy 0b (IMAP deep search): ${messages.length} headers');
+            debugPrint(
+              '✅ Strategy 0b (IMAP deep search): ${messages.length} headers',
+            );
           }
         } catch (e) {
           debugPrint('⚠️ Strategy 0b failed: $e');
@@ -218,31 +264,34 @@ class ImapService {
 
       // STRATEGY 1: Manual Sequence (recent-window fallback)
       if (messages.isEmpty) {
-      try {
-        debugPrint('Trying Strategy 1: Manual Sequence...');
-        final mailboxes = await _client!.listMailboxes();
-        final inbox = mailboxes.firstWhere(
-          (m) => m.name.toLowerCase() == 'inbox',
-          orElse: () => mailboxes.first
-        );
-        final selectedInbox = await _client!.selectMailbox(inbox);
-        final totalMessages = selectedInbox.messagesExists;
+        try {
+          debugPrint('Trying Strategy 1: Manual Sequence...');
+          final mailboxes = await _client!.listMailboxes();
+          final selectedMailbox = await _client!.selectMailbox(
+            _statementMailbox(mailboxes),
+          );
+          final totalMessages = selectedMailbox.messagesExists;
 
-        if (totalMessages > 0) {
-          final start = totalMessages - 500 > 0 ? totalMessages - 500 + 1 : 1;
-          final sequence = MessageSequence.fromRange(start, totalMessages);
+          if (totalMessages > 0) {
+            final start = totalMessages - 500 > 0 ? totalMessages - 500 + 1 : 1;
+            final sequence = MessageSequence.fromRange(start, totalMessages);
 
-          // Parenthesized list — bare 'UID ENVELOPE' is rejected by some IMAP
-          // servers (incl. Gmail), which silently forced the no-UID fallback.
-          final fetchResult = await _client!.fetchMessages(sequence, '(UID ENVELOPE)');
-          if (fetchResult.messages.isNotEmpty) {
-            messages = fetchResult.messages;
-            debugPrint('✅ Strategy 1 success: Fetched ${messages.length} messages');
+            // Parenthesized list — bare 'UID ENVELOPE' is rejected by some IMAP
+            // servers (incl. Gmail), which silently forced the no-UID fallback.
+            final fetchResult = await _client!.fetchMessages(
+              sequence,
+              '(UID ENVELOPE)',
+            );
+            if (fetchResult.messages.isNotEmpty) {
+              messages = fetchResult.messages;
+              debugPrint(
+                '✅ Strategy 1 success: Fetched ${messages.length} messages',
+              );
+            }
           }
+        } catch (e) {
+          debugPrint('⚠️ Strategy 1 failed: $e');
         }
-      } catch (e) {
-        debugPrint('⚠️ Strategy 1 failed: $e');
-      }
       }
 
       // STRATEGY 2: Recent Messages with UID (Fallback)
@@ -251,11 +300,13 @@ class ImapService {
           debugPrint('Trying Strategy 2: Recent Messages ((UID ENVELOPE))...');
           final fetchResult = await _client!.fetchRecentMessages(
             messageCount: 500,
-            criteria: '(UID ENVELOPE)'
+            criteria: '(UID ENVELOPE)',
           );
           if (fetchResult.messages.isNotEmpty) {
             messages = fetchResult.messages;
-            debugPrint('✅ Strategy 2 success: Fetched ${messages.length} messages');
+            debugPrint(
+              '✅ Strategy 2 success: Fetched ${messages.length} messages',
+            );
           }
         } catch (e) {
           debugPrint('⚠️ Strategy 2 failed: $e');
@@ -267,46 +318,52 @@ class ImapService {
         try {
           debugPrint('Trying Strategy 3: Recent Messages (ENVELOPE only)...');
           final fetchResult = await _client!.fetchRecentMessages(
-            messageCount: 500, 
-            criteria: 'ENVELOPE'
+            messageCount: 500,
+            criteria: 'ENVELOPE',
           );
           messages = fetchResult.messages;
-          debugPrint('✅ Strategy 3 success: Fetched ${messages.length} messages');
+          debugPrint(
+            '✅ Strategy 3 success: Fetched ${messages.length} messages',
+          );
         } catch (e) {
           debugPrint('❌ All strategies failed: $e');
         }
       }
 
       _cachedHeaders = messages;
-       
+
       // Log filter stats
       debugPrint('🔍 Filtering ${messages.length} messages for keywords...');
-      
+
       // Group by sender, filtering for statement-related keywords
       final Map<String, List<MimeMessage>> senderMap = {};
-      
+
       for (final msg in _cachedHeaders) {
         final fromList = msg.from;
-        final from = (fromList != null && fromList.isNotEmpty ? fromList.first.email : '').toLowerCase();
+        final from =
+            (fromList != null && fromList.isNotEmpty
+                    ? fromList.first.email
+                    : '')
+                .toLowerCase();
         if (from.isEmpty) continue;
-        
+
         // Does this subject look like a statement we can extract?
         final subject = msg.decodeSubject()?.toLowerCase() ?? '';
-        final isMatch = _statementSubjectRx.hasMatch(subject);
-            
+        final isMatch = looksLikeStatementEmail(from, subject);
+
         if (isMatch) {
           senderMap.putIfAbsent(from, () => []);
           senderMap[from]!.add(msg);
         }
       }
-      
+
       // Convert to DiscoveredSource list
       final sources = <DiscoveredSource>[];
-      
+
       for (final entry in senderMap.entries) {
         final senderEmail = entry.key;
         final emails = entry.value;
-        
+
         if (emails.isNotEmpty) {
           emails.sort((a, b) {
             final dateA = a.decodeDate() ?? DateTime(2000);
@@ -315,24 +372,25 @@ class ImapService {
           });
 
           final firstUid = emails.first.uid?.toString() ?? '';
-          
-          sources.add(DiscoveredSource(
-            senderEmail: senderEmail,
-            senderName: DiscoveredSource.guessNameFromEmail(senderEmail),
-            statementCount: emails.length,
-            sampleMessageIds: [firstUid],
-          ));
+
+          sources.add(
+            DiscoveredSource(
+              senderEmail: senderEmail,
+              senderName: DiscoveredSource.guessNameFromEmail(senderEmail),
+              statementCount: emails.length,
+              sampleMessageIds: [firstUid],
+            ),
+          );
         }
       }
-      
+
       sources.sort((a, b) => b.statementCount.compareTo(a.statementCount));
-      
+
       debugPrint('✅ Found ${sources.length} statement sources');
       _sourceCache[cacheKey] = sources;
       _headerCacheByAccount[cacheKey] = _cachedHeaders;
       _discoveryAt[cacheKey] = DateTime.now();
       return sources;
-
     } catch (e) {
       debugPrint('❌ Discovery failed: $e');
       return [];
@@ -380,12 +438,11 @@ class ImapService {
     if (!isConnected) throw Exception('Not connected to IMAP');
 
     try {
-      final header = _cachedHeaders.where(
-        (m) {
-          final f = m.from;
-          return (f != null && f.isNotEmpty ? f.first.email : '').toLowerCase() == senderEmail.toLowerCase();
-        }
-      ).firstOrNull;
+      final header = _cachedHeaders.where((m) {
+        final f = m.from;
+        return (f != null && f.isNotEmpty ? f.first.email : '').toLowerCase() ==
+            senderEmail.toLowerCase();
+      }).firstOrNull;
 
       if (header == null) {
         debugPrint('⚠️ No cached header for $senderEmail');
@@ -409,32 +466,33 @@ class ImapService {
     final cutoff = DateTime.now().subtract(Duration(days: daysBack));
     final relevantMessages = _cachedHeaders.where((msg) {
       final f = msg.from;
-      final from = (f != null && f.isNotEmpty ? f.first.email : '').toLowerCase();
+      final from = (f != null && f.isNotEmpty ? f.first.email : '')
+          .toLowerCase();
       if (!senders.any((s) => from.contains(s.toLowerCase()))) return false;
       final date = msg.decodeDate();
       if (date != null && date.isBefore(cutoff)) return false;
       return true;
     }).toList();
-    
+
     // Sort by date descending (newest first)
     relevantMessages.sort((a, b) {
       final dateA = a.decodeDate() ?? DateTime(2000);
       final dateB = b.decodeDate() ?? DateTime(2000);
       return dateB.compareTo(dateA);
     });
-    
+
     return relevantMessages;
   }
 
   /// Download a specific message with full body
   Future<MimeMessage?> fetchFullMessage(int uid) async {
     if (!isConnected) throw Exception('Not connected to IMAP');
-    
+
     // Check cache first
     if (_fullMessageCache.containsKey(uid)) {
       return _fullMessageCache[uid];
     }
-    
+
     try {
       // CRITICAL: must use uidFetchMessage — enough_mail's fetchMessages()
       // ALWAYS issues a sequence-number FETCH and ignores isUid, so fetching
@@ -453,45 +511,86 @@ class ImapService {
     return null;
   }
 
+  /// Long inbox drains should release downloaded MIME bodies after each job.
+  void releaseMessage(int uid) => _fullMessageCache.remove(uid);
+
+  /// Daily finance scanning uses All Mail on Gmail, including archived messages.
+  /// Other providers use INBOX; this dedicated client never changes statement sync's folder.
+  Future<Mailbox> selectFinanceMailbox() async {
+    if (_client == null) throw StateError('Mail connection is unavailable.');
+    final folders = await _client!.listMailboxes();
+    final selected =
+        folders.where((m) => m.flags.contains(MailboxFlag.all)).firstOrNull ??
+        folders.firstWhere((m) => m.name.toLowerCase() == 'inbox');
+    _fullMessageCache.clear();
+    final result = await _client!.selectMailbox(selected);
+    if (result.uidValidity == null) {
+      throw StateError(
+        'Mailbox did not supply UIDVALIDITY; cannot safely resume.',
+      );
+    }
+    return result;
+  }
+
+  Future<List<int>> financeUids({
+    required int after,
+    required int upper,
+    required DateTime since,
+  }) async {
+    if (upper <= after) return [];
+    final result = await _client!.uidSearchMessages(
+      searchCriteria:
+          'UID ${after + 1}:$upper${after == 0 ? ' SINCE ${_imapDate(since)}' : ''}',
+    );
+    return (result.matchingSequence?.toList() ?? <int>[])
+        .where((id) => id > after && id <= upper)
+        .toList()
+      ..sort();
+  }
+
   /// Extract PDF attachments from a message
   Future<List<Uint8List>> extractPdfAttachments(MimeMessage message) async {
     final pdfs = <Uint8List>[];
-    
-    try {
-      // KEY FIX: Use findContentInfo() to get attachment info first
-      final contentInfos = message.findContentInfo();
-      
-      for (final contentInfo in contentInfos) {
-        final mediaType = contentInfo.mediaType;
-        final filename = contentInfo.fileName?.toLowerCase() ?? '';
-        
-        // Check for PDF attachments
-        if (mediaType?.sub == MediaSubtype.applicationPdf || 
-            filename.endsWith('.pdf') ||
-            (mediaType?.text.contains('pdf') ?? false)) {
-          
-          // Get the part fetch ID (e.g., "1.2", "2", etc.)
-          final fetchId = contentInfo.fetchId;
-          
-          if (fetchId.isNotEmpty) {
-            // Fetch the part content from server if not already available
-            final part = await _fetchPart(message, fetchId);
-            
-            if (part != null) {
-              final data = part.decodeContentBinary();
-              if (data != null && data.isNotEmpty) {
-                pdfs.add(Uint8List.fromList(data));
-                debugPrint('📎 Found PDF: $filename (${data.length} bytes)');
-              }
-            }
-          }
-        }
+    void addPdf(MimePart? part) {
+      final data = part?.decodeContentBinary();
+      if (data == null || data.isEmpty) {
+        throw StateError(
+          'PDF attachment download incomplete. Retry when connected.',
+        );
       }
-    } catch (e, stackTrace) {
-      debugPrint('⚠️ Error extracting attachments: $e');
-      debugPrint(stackTrace.toString());
+      // Some mail servers prepend whitespace; the PDF header must occur in
+      // the first 1024 bytes. Never silently accept an HTML error as a PDF.
+      final header = String.fromCharCodes(data.take(1024));
+      if (!header.contains('%PDF-')) {
+        throw const FormatException(
+          'The PDF attachment is damaged or is not a PDF.',
+        );
+      }
+      pdfs.add(Uint8List.fromList(data));
     }
-    
+
+    if (message.mediaType.sub == MediaSubtype.applicationPdf) {
+      addPdf(message);
+      return pdfs;
+    }
+    final infos = [
+      ...message.findContentInfo(),
+      ...message.findContentInfo(disposition: ContentDisposition.inline),
+    ];
+    final seen = <String>{};
+    for (final info in infos) {
+      if (!seen.add(info.fetchId)) continue;
+      final filename = info.fileName?.toLowerCase() ?? '';
+      if (info.mediaType?.sub != MediaSubtype.applicationPdf &&
+          !filename.endsWith('.pdf') &&
+          !(info.mediaType?.text.contains('pdf') ?? false)) {
+        continue;
+      }
+      final part = info.fetchId.isEmpty
+          ? message
+          : await _fetchPart(message, info.fetchId);
+      addPdf(part);
+    }
     return pdfs;
   }
 
@@ -503,7 +602,7 @@ class ImapService {
       if (existingPart != null && existingPart.decodeContentBinary() != null) {
         return existingPart;
       }
-      
+
       // If not available, fetch it from the server — by UID (uidFetchMessage)
       // when present, else by mailbox sequence number (fetchMessages).
       if (_client != null && _client!.isConnected) {
@@ -513,7 +612,9 @@ class ImapService {
           fetchResult = await _client!.uidFetchMessage(message.uid!, criteria);
         } else if (message.sequenceId != null && message.sequenceId != 0) {
           fetchResult = await _client!.fetchMessages(
-              MessageSequence.fromId(message.sequenceId!, isUid: false), criteria);
+            MessageSequence.fromId(message.sequenceId!, isUid: false),
+            criteria,
+          );
         }
         if (fetchResult != null && fetchResult.messages.isNotEmpty) {
           // The fetched message should now contain the part data
@@ -530,26 +631,28 @@ class ImapService {
   /// Get all attachment info from a message
   List<AttachmentInfo> getAttachmentInfo(MimeMessage message) {
     final attachments = <AttachmentInfo>[];
-    
+
     try {
       final contentInfos = message.findContentInfo();
-      
+
       for (final info in contentInfos) {
         final filename = info.fileName ?? 'unnamed';
         final size = info.size ?? 0;
         final mediaType = info.mediaType;
-        
-        attachments.add(AttachmentInfo(
-          filename: filename,
-          size: size,
-          contentType: mediaType?.toString() ?? 'application/octet-stream',
-          fetchId: info.fetchId,
-        ));
+
+        attachments.add(
+          AttachmentInfo(
+            filename: filename,
+            size: size,
+            contentType: mediaType?.toString() ?? 'application/octet-stream',
+            fetchId: info.fetchId,
+          ),
+        );
       }
     } catch (e) {
       debugPrint('⚠️ Error getting attachment info: $e');
     }
-    
+
     return attachments;
   }
 
@@ -598,8 +701,22 @@ class ImapService {
   /// Strip HTML tags to get plain text
   String _stripHtmlTags(String html) {
     return html
-        .replaceAll(RegExp(r'<style[^>]*>.*?</style>', dotAll: true, caseSensitive: false), '')
-        .replaceAll(RegExp(r'<script[^>]*>.*?</script>', dotAll: true, caseSensitive: false), '')
+        .replaceAll(
+          RegExp(
+            r'<style[^>]*>.*?</style>',
+            dotAll: true,
+            caseSensitive: false,
+          ),
+          '',
+        )
+        .replaceAll(
+          RegExp(
+            r'<script[^>]*>.*?</script>',
+            dotAll: true,
+            caseSensitive: false,
+          ),
+          '',
+        )
         .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
         .replaceAll(RegExp(r'</p>', caseSensitive: false), '\n')
         .replaceAll(RegExp(r'<[^>]+>'), ' ')
@@ -623,12 +740,11 @@ class ImapService {
 
     // 1. Warm cache from discovery — most reliable path.
     try {
-      final cached = _cachedHeaders.where(
-        (m) {
-          final f = m.from;
-          return (f != null && f.isNotEmpty ? f.first.email : '').toLowerCase() == senderEmail.toLowerCase();
-        },
-      ).toList();
+      final cached = _cachedHeaders.where((m) {
+        final f = m.from;
+        return (f != null && f.isNotEmpty ? f.first.email : '').toLowerCase() ==
+            senderEmail.toLowerCase();
+      }).toList();
 
       if (cached.isNotEmpty) {
         cached.sort((a, b) {
@@ -642,7 +758,9 @@ class ImapService {
           orElse: () => cached.first,
         );
 
-        debugPrint('✅ Cache hit for $senderEmail (UID ${bestCached.uid} / seq ${bestCached.sequenceId})');
+        debugPrint(
+          '✅ Cache hit for $senderEmail (UID ${bestCached.uid} / seq ${bestCached.sequenceId})',
+        );
         final full = await fetchFullMessageFor(bestCached);
         if (full != null) return full;
       }
@@ -654,17 +772,23 @@ class ImapService {
     // reject the criteria; that must not abort the whole lookup).
     try {
       debugPrint('🎯 SEARCHING latest message for $senderEmail via server...');
-      final searchResult =
-          await _client!.searchMessages(searchCriteria: 'FROM "$senderEmail"');
+      final searchResult = await _client!.searchMessages(
+        searchCriteria: 'FROM "$senderEmail"',
+      );
 
       final sequence = searchResult.matchingSequence;
       if (sequence != null && sequence.isNotEmpty) {
         final uidFetch = await _client!.fetchMessages(sequence, '(UID)');
-        final uids = uidFetch.messages.map((m) => m.uid ?? 0).where((id) => id != 0).toList();
+        final uids = uidFetch.messages
+            .map((m) => m.uid ?? 0)
+            .where((id) => id != 0)
+            .toList();
 
         if (uids.isNotEmpty) {
           uids.sort();
-          debugPrint('✅ Server search found ${uids.length} messages; using UID ${uids.last}');
+          debugPrint(
+            '✅ Server search found ${uids.length} messages; using UID ${uids.last}',
+          );
           return await fetchFullMessage(uids.last);
         }
       }
@@ -678,7 +802,9 @@ class ImapService {
   /// Helper to detect IMAP host from email domain
   String _detectHost(String email) {
     if (email.contains('@gmail.com')) return 'imap.gmail.com';
-    if (email.contains('@outlook.com') || email.contains('@hotmail.com')) return 'outlook.office365.com';
+    if (email.contains('@outlook.com') || email.contains('@hotmail.com')) {
+      return 'outlook.office365.com';
+    }
     if (email.contains('@yahoo.com')) return 'imap.mail.yahoo.com';
     return 'imap.gmail.com';
   }

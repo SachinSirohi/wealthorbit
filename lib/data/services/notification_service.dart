@@ -8,6 +8,8 @@ class NotificationService {
   
   final FlutterLocalNotificationsPlugin _notifications = FlutterLocalNotificationsPlugin();
   bool _isInitialized = false;
+  static void Function()? onFinanceInboxOpen;
+  static bool pendingFinanceInbox = false;
   
   Future<void> initialize() async {
     if (_isInitialized) return;
@@ -24,7 +26,16 @@ class NotificationService {
       iOS: iosSettings,
     );
     
-    await _notifications.initialize(initSettings);
+    await _notifications.initialize(initSettings, onDidReceiveNotificationResponse: (response) {
+      if (response.payload == '/finance-inbox') {
+        if (onFinanceInboxOpen != null) { onFinanceInboxOpen!(); }
+        else { pendingFinanceInbox = true; }
+      }
+    });
+    final launch = await _notifications.getNotificationAppLaunchDetails();
+    if (launch?.didNotificationLaunchApp == true && launch?.notificationResponse?.payload == '/finance-inbox') {
+      pendingFinanceInbox = true;
+    }
     _isInitialized = true;
   }
   
@@ -310,12 +321,14 @@ class NotificationService {
     required String body,
     required String channel,
     required String channelName,
+    String? payload,
   }) async {
     if (!_isInitialized) await initialize();
     
     final androidDetails = AndroidNotificationDetails(
       channel,
       channelName,
+      styleInformation: channel == 'finance_inbox' ? BigTextStyleInformation(body) : null,
       importance: Importance.high,
       priority: Priority.high,
       showWhen: true,
@@ -332,7 +345,7 @@ class NotificationService {
       iOS: iosDetails,
     );
     
-    await _notifications.show(_safeId(id), title, body, details);
+    await _notifications.show(_safeId(id), title, body, details, payload: payload);
   }
 
   /// Android notification ids are 32-bit. Epoch millis (~1.7e12) overflow
@@ -343,6 +356,10 @@ class NotificationService {
     return id == 0 ? 1 : id;
   }
   
+  Future<void> showFinanceInbox({required int id, required String title, required String body}) =>
+      _showNotification(id: id, title: title, body: body,
+        channel: 'finance_inbox', channelName: 'Finance inbox and payment reminders', payload: '/finance-inbox');
+
   /// Cancel all notifications
   Future<void> cancelAll() async {
     await _notifications.cancelAll();

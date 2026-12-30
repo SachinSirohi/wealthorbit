@@ -29,6 +29,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
   bool _isLoading = true;
   double _totalBudget = 0;
   double _totalSpent = 0;
+  BudgetMonth? _budgetMonth;
   DateTime _selectedMonth = DateTime.now();
 
   @override
@@ -55,7 +56,9 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
     setState(() => _isLoading = true);
 
     try {
-      final budgets = await _repo!.getAllBudgets();
+      // Only the selected month's budgets (or the set it inherits). Listing
+      // every stored row summed all months into one "total budget".
+      final summary = await _repo!.getBudgetMonth(_selectedMonth.year, _selectedMonth.month);
       if (!mounted) return;
 
       final categories = await _repo!.getAllCategories();
@@ -66,24 +69,36 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
 
       // Calculate spending per category for selected month
       final startOfMonth = DateTime(_selectedMonth.year, _selectedMonth.month, 1);
-      final endOfMonth = DateTime(_selectedMonth.year, _selectedMonth.month + 1, 0, 23, 59, 59);
+      final endOfMonth = DateTime(_selectedMonth.year, _selectedMonth.month + 1, 1);
       final expensesByCategory = await _repo!.getExpensesByCategory(startOfMonth, endOfMonth);
       if (!mounted) return;
 
-      final totalBudget = budgets.fold(0.0, (sum, b) => sum + b.limitAmount);
-      final totalSpent = expensesByCategory.values.fold(0.0, (sum, v) => sum + v);
-
-      // Check budget thresholds
-      final alerts = await _repo!.checkBudgetThresholds();
+      // Alerts for the month on screen, not always the current one.
+      final alerts = await _repo!.checkBudgetThresholds(
+        year: _selectedMonth.year,
+        month: _selectedMonth.month,
+      );
       if (!mounted) return;
 
+      // Show needs, then wants, then future; largest limit first within each.
+      final typeOf = {for (final c in categories) c.id: c.budgetType};
+      const order = {'needs': 0, 'wants': 1, 'future': 2};
+      final budgets = summary.budgets.toList()
+        ..sort((a, b) {
+          final byType = (order[typeOf[a.categoryId]] ?? 3).compareTo(order[typeOf[b.categoryId]] ?? 3);
+          return byType != 0 ? byType : summary.limitFor(b).compareTo(summary.limitFor(a));
+        });
+
       setState(() {
+        _budgetMonth = summary;
         _budgets = budgets;
         _categories = categories;
         _accounts = accounts;
         _categorySpending = expensesByCategory;
-        _totalBudget = totalBudget;
-        _totalSpent = totalSpent;
+        // Spending is measured against the categories that have a budget;
+        // the rest is shown separately rather than folded into "% used".
+        _totalBudget = summary.totalLimit;
+        _totalSpent = summary.totalSpent;
         _budgetAlerts = alerts;
         _isLoading = false;
       });
@@ -252,8 +267,15 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
 
   Widget _buildOverviewCard() {
     final remaining = _totalBudget - _totalSpent;
-    final progress = _totalBudget > 0 ? (_totalSpent / _totalBudget).clamp(0.0, 1.5) : 0.0;
-    final isOverBudget = _totalSpent > _totalBudget;
+    final hasBudget = _totalBudget > 0;
+    // The chip shows the real percentage; only the bar is capped at full.
+    final progress = hasBudget ? _totalSpent / _totalBudget : 0.0;
+    final isOverBudget = hasBudget && _totalSpent > _totalBudget;
+    final carriedFrom = _budgetMonth?.carriedFrom;
+    final unbudgeted = _budgetMonth?.unbudgetedSpend ?? 0;
+    // With no budget every expense is "outside the budgets", so that figure is
+    // simply what the month cost.
+    final spentShown = hasBudget ? _totalSpent : (unbudgeted > 0 ? unbudgeted : 0.0);
 
     return SliverToBoxAdapter(
       child: Container(
@@ -275,7 +297,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                   ],
                 ),
                 WoChip(
-                  '${(progress * 100).toStringAsFixed(0)}% used',
+                  hasBudget ? '${(progress * 100).toStringAsFixed(0)}% used' : 'No budget',
                   color: isOverBudget ? WoColors.red : WoColors.indigo,
                 ),
               ],
@@ -298,7 +320,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text('Spent', style: WoText.caption()),
-                      Text(_formatCurrency(_totalSpent), style: WoText.num(size: 16)),
+                      Text(_formatCurrency(spentShown), style: WoText.num(size: 16)),
                     ],
                   ),
                 ),
@@ -307,13 +329,39 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(isOverBudget ? 'Over budget' : 'Remaining', style: WoText.caption()),
-                      Text(_formatCurrency(remaining.abs()),
-                          style: WoText.num(color: isOverBudget ? WoColors.red : WoColors.mint, size: 16)),
+                      Text(hasBudget ? _formatCurrency(remaining.abs()) : '—',
+                          style: WoText.num(
+                              color: !hasBudget
+                                  ? WoColors.textLo
+                                  : (isOverBudget ? WoColors.red : WoColors.mint),
+                              size: 16)),
                     ],
                   ),
                 ),
               ],
             ),
+            if (!hasBudget) ...[
+              const SizedBox(height: 14),
+              Text('No budget is set for this month. Tap Set Budget to add one.',
+                  style: WoText.caption()),
+            ],
+            // Refunds can net this below zero; only a real overspill is worth a line.
+            if (hasBudget && unbudgeted >= 0.5) ...[
+              const SizedBox(height: 14),
+              Text(
+                '${_formatCurrency(unbudgeted)} more was spent outside these budgets '
+                '(uncategorised, or in a category with no budget).',
+                style: WoText.caption(),
+              ),
+            ],
+            if (carriedFrom != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Using the budgets from ${DateFormat('MMMM yyyy').format(carriedFrom)}. '
+                'Set a budget to change this month.',
+                style: WoText.caption(color: WoColors.textLo),
+              ),
+            ],
           ],
         ),
       ).animate().fadeIn().slideY(begin: 0.1),
@@ -419,6 +467,13 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
       return cat?.budgetType == 'future';
     }).toList();
 
+    // A budget on any other kind of category still counts toward the total,
+    // so it has to be listed too.
+    final otherBudgets = _budgets.where((b) {
+      final type = categoryMap[b.categoryId]?.budgetType;
+      return type != 'needs' && type != 'wants' && type != 'future';
+    }).toList();
+
     return SliverPadding(
       padding: const EdgeInsets.only(top: 16, bottom: 100),
       sliver: SliverList(
@@ -426,6 +481,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
           if (needsBudgets.isNotEmpty) _buildBudgetGroup('Needs (50%)', needsBudgets, WoColors.mint),
           if (wantsBudgets.isNotEmpty) _buildBudgetGroup('Wants (30%)', wantsBudgets, WoColors.blue),
           if (futureBudgets.isNotEmpty) _buildBudgetGroup('Future/Savings (20%)', futureBudgets, WoColors.gold),
+          if (otherBudgets.isNotEmpty) _buildBudgetGroup('Other', otherBudgets, WoColors.textMid),
         ]),
       ),
     );
@@ -453,11 +509,16 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
           ...budgets.map((budget) {
             final category = categoryMap[budget.categoryId];
             final categoryName = category?.name ?? 'Unknown';
-            final spent = _categorySpending[categoryName] ?? 0;
-            final progress = budget.limitAmount > 0 ? (spent / budget.limitAmount) : 0.0;
-            final isOverBudget = spent > budget.limitAmount;
+            // Limit and spend both come from the month summary, in the base
+            // currency, keyed by category id rather than by display name.
+            final limit = _budgetMonth?.limitFor(budget) ?? budget.limitAmount;
+            final spent = _budgetMonth?.spentFor(budget) ?? 0;
+            final progress = limit > 0 ? (spent / limit) : 0.0;
+            final isOverBudget = spent > limit;
 
-            return Container(
+            return InkWell(
+              onTap: () => _showAddBudgetSheet(existing: budget),
+              child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               decoration: BoxDecoration(
                 border: Border(top: BorderSide(color: WoColors.border, width: 1)),
@@ -467,8 +528,9 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Expanded(child: Text(categoryName, style: WoText.bodyHi())),
-                      Text('${_formatCurrency(spent)} / ${_formatCurrency(budget.limitAmount)}',
+                      Expanded(child: Text(categoryName, style: WoText.bodyHi(), overflow: TextOverflow.ellipsis)),
+                      const SizedBox(width: 8),
+                      Text('${_formatCurrency(spent)} / ${_formatCurrency(limit)}',
                           style: WoText.num(color: isOverBudget ? WoColors.red : WoColors.textMid, size: 12.5)),
                     ],
                   ),
@@ -484,6 +546,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                   ),
                 ],
               ),
+              ),
             );
           }),
         ],
@@ -491,9 +554,18 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
     ).animate().fadeIn().slideX(begin: 0.03);
   }
 
-  void _showAddBudgetSheet() {
-    String? selectedCategoryId;
-    final amountController = TextEditingController();
+  /// Set a category's budget for the selected month, or change [existing].
+  void _showAddBudgetSheet({Budget? existing}) {
+    String? selectedCategoryId = existing?.categoryId;
+    final amountController = TextEditingController(
+      text: existing == null ? '' : CurrencyUtils.plainAmount(existing.limitAmount),
+    );
+    // Budgets are held in the base currency unless the row says otherwise.
+    final currency = existing?.currencyCode ?? _base;
+    // Income categories are not something to budget spending against.
+    final choices = _categories
+        .where((c) => c.budgetType != 'income' || c.id == selectedCategoryId)
+        .toList();
 
     showModalBottomSheet(
       context: context,
@@ -512,7 +584,14 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
               const Padding(padding: EdgeInsets.only(top: 8), child: WoSheetHandle()),
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-                child: Text('Set Budget', style: WoText.title()),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(existing == null ? 'Set Budget' : 'Edit Budget', style: WoText.title()),
+                    const SizedBox(height: 4),
+                    Text('For ${DateFormat('MMMM yyyy').format(_selectedMonth)}', style: WoText.caption()),
+                  ],
+                ),
               ),
               Expanded(
                 child: SingleChildScrollView(
@@ -526,12 +605,14 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                         decoration: woWell(),
                         child: DropdownButtonHideUnderline(
                           child: DropdownButton<String>(
-                            value: selectedCategoryId,
+                            value: choices.any((c) => c.id == selectedCategoryId) ? selectedCategoryId : null,
                             hint: Text('Choose a category', style: WoText.body(color: WoColors.textLo)),
                             dropdownColor: WoColors.surface,
                             isExpanded: true,
-                            items: _categories.map((c) => DropdownMenuItem(value: c.id, child: Text(c.name, style: WoText.bodyHi()))).toList(),
-                            onChanged: (val) => setSheetState(() => selectedCategoryId = val),
+                            items: choices.map((c) => DropdownMenuItem(value: c.id, child: Text(c.name, style: WoText.bodyHi()))).toList(),
+                            // Editing changes the amount of that category's
+                            // budget; the category itself stays put.
+                            onChanged: existing != null ? null : (val) => setSheetState(() => selectedCategoryId = val),
                           ),
                         ),
                       ),
@@ -541,7 +622,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
                         style: WoText.bodyHi(),
                         decoration: woInput('Budget Amount').copyWith(
-                          prefixText: 'AED ',
+                          prefixText: '$currency ',
                           prefixStyle: GoogleFonts.inter(color: WoColors.textMid, fontSize: 13),
                         ),
                       ),
@@ -566,22 +647,30 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                         return;
                       }
 
-                      final budget = BudgetsCompanion(
-                        id: Value(DateTime.now().millisecondsSinceEpoch.toString()),
-                        categoryId: Value(selectedCategoryId!),
-                        limitAmount: Value(amount),
-                        year: Value(_selectedMonth.year),
-                        month: Value(_selectedMonth.month),
-                      );
-
-                      await _repo!.insertBudget(budget);
+                      // The old insert left out the required currency, so the
+                      // save threw and the sheet simply stayed open. setBudget
+                      // also replaces the category's budget instead of adding
+                      // a second row for the same month.
+                      try {
+                        await _repo!.setBudget(
+                          year: _selectedMonth.year,
+                          month: _selectedMonth.month,
+                          categoryId: selectedCategoryId!,
+                          limit: amount,
+                          currencyCode: currency,
+                        );
+                      } catch (_) {
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not save the budget')));
+                        return;
+                      }
                       if (!context.mounted) return;
                       Navigator.pop(context);
                       _loadData();
                       HapticFeedback.mediumImpact();
                     },
                     style: WoButtons.primary,
-                    child: const Text('Set Budget'),
+                    child: Text(existing == null ? 'Set Budget' : 'Update Budget'),
                   ),
                 ),
               ),
@@ -599,11 +688,24 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
   void _showTransactionSheet(Transaction? existing) {
     final isEditing = existing != null;
     final descController = TextEditingController(text: existing?.description ?? '');
-    final amountController = TextEditingController(text: existing?.amountSource.toString() ?? '');
+    final initialAmountText =
+        existing == null ? '' : CurrencyUtils.plainAmount(existing.amountSource);
+    final amountController = TextEditingController(text: initialAmountText);
     String type = existing?.type ?? 'expense';
     String? selectedCategoryId = existing?.categoryId;
-    String? selectedAccountId = existing?.accountId;
+    // Preselect the account that will actually be saved, so the currency
+    // shown beside the amount is the one the row is stored in.
+    String? selectedAccountId = existing?.accountId ?? _accounts.firstOrNull?.id;
     DateTime selectedDate = existing?.transactionDate ?? DateTime.now();
+
+    // A transaction is denominated in its account's currency. An untouched
+    // edit keeps the row's own currency.
+    String currencyFor(String? accountId) {
+      if (existing != null && accountId == existing.accountId) return existing.currencyCode;
+      return _accounts.where((a) => a.id == accountId).firstOrNull?.currencyCode ??
+          existing?.currencyCode ??
+          _base;
+    }
 
     showModalBottomSheet(
       context: context,
@@ -689,7 +791,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                     hintText: '0.00',
                     hintStyle: GoogleFonts.poppins(color: WoColors.textLo, fontSize: 32),
                     border: InputBorder.none,
-                    prefixText: 'AED ',
+                    prefixText: '${currencyFor(selectedAccountId)} ',
                     prefixStyle: GoogleFonts.poppins(color: WoColors.textMid, fontSize: 20),
                   ),
                 ),
@@ -782,12 +884,23 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                         selectedAccountId = _accounts.first.id;
                       }
 
+                      // Store the amount in the account's currency and convert
+                      // it for the base figure. This used to write AED at face
+                      // value, which moved a non-AED account by the raw number.
+                      // An edit that leaves amount and account alone does not
+                      // touch the money columns at all.
+                      final code = currencyFor(selectedAccountId);
+                      final moneyChanged = existing == null ||
+                          amountController.text != initialAmountText ||
+                          code != existing.currencyCode;
+                      final amountBase = moneyChanged ? await _repo!.toBase(amount, code) : amount;
+
                       final transaction = TransactionsCompanion(
                         id: isEditing ? Value(existing.id) : Value(DateTime.now().millisecondsSinceEpoch.toString()),
                         description: Value(descController.text),
-                        amountSource: Value(amount),
-                        amountBase: Value(amount),
-                        currencyCode: const Value('AED'),
+                        amountSource: moneyChanged ? Value(amount) : const Value.absent(),
+                        amountBase: moneyChanged ? Value(amountBase) : const Value.absent(),
+                        currencyCode: moneyChanged ? Value(code) : const Value.absent(),
                         type: Value(type),
                         categoryId: Value(selectedCategoryId),
                         accountId: Value(selectedAccountId ?? _accounts.firstOrNull?.id ?? 'default'),
@@ -818,4 +931,5 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
   }
 
   String _formatCurrency(double amount) => CurrencyUtils.format(amount, _base);
+
 }

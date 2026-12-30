@@ -60,19 +60,37 @@ class _TransferSheetState extends State<TransferSheet> {
   bool get _crossCurrency =>
       _from != null && _to != null && _from!.currencyCode != _to!.currencyCode;
 
-  /// Prefill "received" from today's rate; the user overwrites it with the
-  /// figure on the remittance receipt.
+  /// True once the user has typed their own "received" figure. Until then
+  /// the field holds an estimate that follows the amount sent.
+  bool _receivedEdited = false;
+
+  /// Guards against an older, slower rate lookup overwriting a newer one.
+  int _prefillSeq = 0;
+
+  bool get _showingEstimate =>
+      _crossCurrency && !_receivedEdited && _receivedController.text.isNotEmpty;
+
+  /// Keep "received" in step with the amount sent at today's rate until the
+  /// user overwrites it with the figure on the remittance receipt.
+  ///
+  /// It used to fill only while the field was empty, so typing "5000" kept
+  /// the conversion of the first keystroke ("5") and credited that.
   Future<void> _prefillReceived() async {
-    if (!_crossCurrency) return;
+    final seq = ++_prefillSeq;
+    if (!_crossCurrency || _receivedEdited) return;
     final amount = double.tryParse(_amountController.text) ?? 0;
-    if (amount <= 0) return;
-    final base = await widget.repository.toBase(amount, _from!.currencyCode);
-    final toRate =
-        (await widget.repository.getCurrency(_to!.currencyCode))?.rateToBase ?? 1.0;
-    if (!mounted) return;
-    if (_receivedController.text.isEmpty) {
-      _receivedController.text = (base / toRate).toStringAsFixed(2);
+    if (amount <= 0) {
+      if (_receivedController.text.isNotEmpty) {
+        setState(() => _receivedController.clear());
+      }
+      return;
     }
+    final base = await widget.repository.toBase(amount, _from!.currencyCode);
+    final rate =
+        (await widget.repository.getCurrency(_to!.currencyCode))?.rateToBase ?? 1.0;
+    final toRate = rate == 0 ? 1.0 : rate;
+    if (!mounted || seq != _prefillSeq || _receivedEdited) return;
+    setState(() => _receivedController.text = (base / toRate).toStringAsFixed(2));
   }
 
   bool get _isBillPay => widget.creditCard != null;
@@ -115,6 +133,8 @@ class _TransferSheetState extends State<TransferSheet> {
         await widget.repository.payCreditCardBill(
           fromAccountId: _fromId!,
           creditCardAccountId: _toId!,
+          toAmount: _crossCurrency ? double.tryParse(_receivedController.text) : null,
+          feeAmount: double.tryParse(_feeController.text),
           amount: amount,
           date: _date,
         );
@@ -151,20 +171,28 @@ class _TransferSheetState extends State<TransferSheet> {
           _accountDropdown(
             label: 'From',
             value: _fromId,
-            onChanged: (v) => setState(() {
-              _fromId = v;
-              _receivedController.clear();
-            }),
+            onChanged: (v) {
+              setState(() {
+                _fromId = v;
+                _receivedController.clear();
+                _receivedEdited = false;
+              });
+              _prefillReceived();
+            },
           ),
           const SizedBox(height: 14),
           _accountDropdown(
             label: _isBillPay ? 'To (Card)' : 'To',
             value: _toId,
             enabled: !_isBillPay,
-            onChanged: (v) => setState(() {
-              _toId = v;
-              _receivedController.clear();
-            }),
+            onChanged: (v) {
+              setState(() {
+                _toId = v;
+                _receivedController.clear();
+                _receivedEdited = false;
+              });
+              _prefillReceived();
+            },
           ),
           const SizedBox(height: 14),
           TextField(
@@ -184,7 +212,18 @@ class _TransferSheetState extends State<TransferSheet> {
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               style: WoText.bodyHi(),
               decoration: woInput('Amount received (${_to!.currencyCode})'),
+              // Typing a figure makes it the user's; clearing the field hands
+              // it back to the estimate on the next change to the amount sent.
+              onChanged: (v) => setState(() => _receivedEdited = v.trim().isNotEmpty),
             ),
+            if (_showingEstimate)
+              Padding(
+                padding: const EdgeInsets.only(top: 6, left: 4),
+                child: Text(
+                  "Estimate at today's rate. Replace it with the figure on your receipt.",
+                  style: WoText.caption(color: WoColors.textLo),
+                ),
+              ),
             const SizedBox(height: 14),
           ],
           if (!_isBillPay) ...[

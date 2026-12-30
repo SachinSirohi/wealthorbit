@@ -3,6 +3,8 @@ import 'package:wealth_orbit/core/amount_sanity.dart';
 import 'package:wealth_orbit/core/statement_date.dart';
 import 'package:wealth_orbit/core/statement_kind.dart';
 import 'package:wealth_orbit/core/savings_space.dart';
+import 'package:wealth_orbit/core/statement_source_rules.dart';
+import 'package:wealth_orbit/core/transaction_semantics.dart';
 import 'package:wealth_orbit/core/merchant_rules.dart';
 import 'package:wealth_orbit/data/services/llm_router.dart';
 import 'package:wealth_orbit/data/services/secure_vault.dart';
@@ -14,6 +16,72 @@ import 'package:wealth_orbit/data/services/statement_processor.dart';
 /// Regression tests for the import guards. Each of these encodes a rule that
 /// was previously wrong and silently corrupted or discarded real data.
 void main() {
+  group('brokerage currency', () {
+    test('Indian pension and demat sources resolve to INR', () {
+      expect(CurrencyUtils.currencyForBank('CAMS NPS'), 'INR');
+      expect(CurrencyUtils.currencyForBank('CDSL demat CAS'), 'INR');
+      expect(
+        CurrencyUtils.currencyForBank('NSDL consolidated statement'),
+        'INR',
+      );
+    });
+  });
+
+  group('statement source discovery', () {
+    test('keeps real financial statements and rejects survey mail', () {
+      expect(
+        looksLikeStatementEmail(
+          'emailstatements.cards@hdfcbank.net',
+          'Your monthly statement',
+        ),
+        isTrue,
+      );
+      expect(
+        looksLikeStatementEmail(
+          'unknown@example.com',
+          'Consolidated Account Statement',
+        ),
+        isTrue,
+      );
+      expect(
+        looksLikeStatementEmail(
+          'survey@dubaipolice.gov.ae',
+          'Bank transaction survey summary',
+        ),
+        isFalse,
+      );
+      expect(
+        looksLikeStatementEmail(
+          'info@mailer.axismaxlife.com',
+          'Policy account statement',
+        ),
+        isFalse,
+      );
+    });
+  });
+
+  group('card payment semantics', () {
+    test(
+      'recognises bank-side HDFC autopay without matching ordinary autopay',
+      () {
+        expect(
+          TransactionSemantics.isBankCardPayment(
+            'CC 000652972XXXXXX0033 Autopay SI-TAD Value Dt 0',
+          ),
+          isTrue,
+        );
+        expect(
+          TransactionSemantics.isBankCardPayment('Electricity bill autopay'),
+          isFalse,
+        );
+        expect(
+          TransactionSemantics.isBankCardPayment('AUTOPAY RETURNED'),
+          isFalse,
+        );
+      },
+    );
+  });
+
   group('AmountSanity.isOutlierVsPeers', () {
     // A card statement of small purchases plus one genuine large buy. The old
     // rule (200x the median, no absolute floor) discarded a real AED 7,687
@@ -29,7 +97,11 @@ void main() {
 
     test('keeps a salary-sized credit among small spends', () {
       expect(
-        AmountSanity.isOutlierVsPeers(25000, cardStatement, currencyCode: 'AED'),
+        AmountSanity.isOutlierVsPeers(
+          25000,
+          cardStatement,
+          currencyCode: 'AED',
+        ),
         isFalse,
       );
     });
@@ -37,15 +109,22 @@ void main() {
     test('still rejects a mis-parse orders of magnitude out', () {
       // Under the INR ceiling, so isPlausible alone would let it through.
       expect(
-        AmountSanity.isOutlierVsPeers(
-            4500000, [400.0, 600.0, 350.0, 900.0], currencyCode: 'INR'),
+        AmountSanity.isOutlierVsPeers(4500000, [
+          400.0,
+          600.0,
+          350.0,
+          900.0,
+        ], currencyCode: 'INR'),
         isTrue,
       );
     });
 
     test('needs at least a few peers before judging anything', () {
       expect(
-        AmountSanity.isOutlierVsPeers(999999, [10.0, 20.0], currencyCode: 'AED'),
+        AmountSanity.isOutlierVsPeers(999999, [
+          10.0,
+          20.0,
+        ], currencyCode: 'AED'),
         isFalse,
       );
     });
@@ -53,9 +132,17 @@ void main() {
 
   group('AmountSanity.isPlausible', () {
     test('catches the mis-parses the quarantine was written for', () {
-      for (final absurd in [7500281295.6, 4188157126.0, 44416726.51, 88033004.76]) {
-        expect(AmountSanity.isPlausible(absurd, 'INR'), isFalse,
-            reason: '$absurd should be rejected outright');
+      for (final absurd in [
+        7500281295.6,
+        4188157126.0,
+        44416726.51,
+        88033004.76,
+      ]) {
+        expect(
+          AmountSanity.isPlausible(absurd, 'INR'),
+          isFalse,
+          reason: '$absurd should be rejected outright',
+        );
       }
     });
 
@@ -130,14 +217,18 @@ void main() {
       'description': 'UPI/RAZORPAY/1207388624',
     };
 
-    String idOf({String? accountId, DateTime? date, double? amount, String? desc}) =>
-        statementLineId(
-          accountId: accountId ?? base['accountId'] as String,
-          date: date ?? base['date'] as DateTime,
-          amount: amount ?? base['amount'] as double,
-          type: base['type'] as String,
-          description: desc ?? base['description'] as String,
-        );
+    String idOf({
+      String? accountId,
+      DateTime? date,
+      double? amount,
+      String? desc,
+    }) => statementLineId(
+      accountId: accountId ?? base['accountId'] as String,
+      date: date ?? base['date'] as DateTime,
+      amount: amount ?? base['amount'] as double,
+      type: base['type'] as String,
+      description: desc ?? base['description'] as String,
+    );
 
     test('is stable across runs, so re-imports are idempotent', () {
       expect(idOf(), equals(idOf()));
@@ -154,7 +245,10 @@ void main() {
     });
 
     test('two same-day purchases at different merchants stay distinct', () {
-      expect(idOf(desc: 'STARBUCKS DIFC'), isNot(equals(idOf(desc: 'COSTA MALL'))));
+      expect(
+        idOf(desc: 'STARBUCKS DIFC'),
+        isNot(equals(idOf(desc: 'COSTA MALL'))),
+      );
     });
   });
 
@@ -235,23 +329,33 @@ void main() {
         '2026/08/14',
         '20260814',
       ]) {
-        expect(StatementDate.parse(raw, now: now), equals(expected), reason: raw);
+        expect(
+          StatementDate.parse(raw, now: now),
+          equals(expected),
+          reason: raw,
+        );
       }
     });
 
     test('prefers day-first for ambiguous numeric dates', () {
       // UAE and Indian statements are day-first; 03/04 is 3 April.
-      expect(StatementDate.parse('03/04/2026', now: now),
-          equals(DateTime(2026, 4, 3)));
+      expect(
+        StatementDate.parse('03/04/2026', now: now),
+        equals(DateTime(2026, 4, 3)),
+      );
     });
 
     test('uses the unambiguous component when there is one', () {
       // 13 cannot be a month, so this is 13 May whichever way round it is.
-      expect(StatementDate.parse('13/05/2026', now: now),
-          equals(DateTime(2026, 5, 13)));
+      expect(
+        StatementDate.parse('13/05/2026', now: now),
+        equals(DateTime(2026, 5, 13)),
+      );
       // 25 cannot be a month either.
-      expect(StatementDate.parse('05/25/2026', now: now),
-          equals(DateTime(2026, 5, 25)));
+      expect(
+        StatementDate.parse('05/25/2026', now: now),
+        equals(DateTime(2026, 5, 25)),
+      );
     });
 
     test('rejects dates in the future instead of trusting them', () {
@@ -281,8 +385,14 @@ void main() {
     });
 
     test('expands two-digit years sensibly', () {
-      expect(StatementDate.parse('14-08-26', now: now), equals(DateTime(2026, 8, 14)));
-      expect(StatementDate.parse('14-08-24', now: now), equals(DateTime(2024, 8, 14)));
+      expect(
+        StatementDate.parse('14-08-26', now: now),
+        equals(DateTime(2026, 8, 14)),
+      );
+      expect(
+        StatementDate.parse('14-08-24', now: now),
+        equals(DateTime(2024, 8, 14)),
+      );
       // '98' expands to 1998, which the plausibility window then rejects —
       // a 1998 line in a statement is a misread, not history.
       expect(StatementDate.parse('14-08-98', now: now), isNull);
@@ -328,10 +438,13 @@ void main() {
       }
     });
 
-    test('does not confuse Emirates the airline with Emirates NBD the bank', () {
-      expect(cat('EMIRATES NBD ATM'), isNot('cat_travel'));
-      expect(cat('EMIRATES AIRLINE TICKET'), 'cat_travel');
-    });
+    test(
+      'does not confuse Emirates the airline with Emirates NBD the bank',
+      () {
+        expect(cat('EMIRATES NBD ATM'), isNot('cat_travel'));
+        expect(cat('EMIRATES AIRLINE TICKET'), 'cat_travel');
+      },
+    );
   });
 
   group('LlmRouter model rotation', () {
@@ -357,8 +470,11 @@ void main() {
 
     test('a rested model comes back into rotation', () {
       final now = DateTime(2026, 9, 5, 12);
-      LlmRouter.markExhausted('gemini-2.5-flash',
-          retryAfter: const Duration(seconds: 30), now: now);
+      LlmRouter.markExhausted(
+        'gemini-2.5-flash',
+        retryAfter: const Duration(seconds: 30),
+        now: now,
+      );
       expect(LlmRouter.nextAvailableModel(now: now), 'gemini-2.0-flash');
       final later = now.add(const Duration(seconds: 31));
       expect(LlmRouter.nextAvailableModel(now: later), 'gemini-2.5-flash');
@@ -383,7 +499,8 @@ void main() {
 
   group('LlmRouter.extractText', () {
     test('reads the answer out of a normal response', () {
-      const body = '{"candidates":[{"content":{"parts":[{"text":"{\\"t\\":[]}"}]}}]}';
+      const body =
+          '{"candidates":[{"content":{"parts":[{"text":"{\\"t\\":[]}"}]}}]}';
       expect(LlmRouter.extractText(body), '{"t":[]}');
     });
 
@@ -394,22 +511,30 @@ void main() {
     });
 
     test('surfaces the finish reason when there is no text', () {
-      const body = '{"candidates":[{"finishReason":"MAX_TOKENS","content":{}}]}';
-      expect(() => LlmRouter.extractText(body),
-          throwsA(predicate((e) => e.toString().contains('MAX_TOKENS'))));
+      const body =
+          '{"candidates":[{"finishReason":"MAX_TOKENS","content":{}}]}';
+      expect(
+        () => LlmRouter.extractText(body),
+        throwsA(predicate((e) => e.toString().contains('MAX_TOKENS'))),
+      );
     });
 
     test('surfaces a blocked prompt', () {
-      const body = '{"candidates":[],"promptFeedback":{"blockReason":"SAFETY"}}';
-      expect(() => LlmRouter.extractText(body),
-          throwsA(predicate((e) => e.toString().contains('SAFETY'))));
+      const body =
+          '{"candidates":[],"promptFeedback":{"blockReason":"SAFETY"}}';
+      expect(
+        () => LlmRouter.extractText(body),
+        throwsA(predicate((e) => e.toString().contains('SAFETY'))),
+      );
     });
   });
 
   group('SecureVault.looksLikeGeminiKey', () {
     test('recognises a Google key', () {
       expect(
-        SecureVault.looksLikeGeminiKey('AIzaFAKEKEYFORTESTSONLY000000000000000'),
+        SecureVault.looksLikeGeminiKey(
+          'AIzaFAKEKEYFORTESTSONLY000000000000000',
+        ),
         isTrue,
       );
     });
@@ -417,7 +542,10 @@ void main() {
     test('does not mistake the Qwen key for one', () {
       // The two shared a slot until 4.4.0; telling them apart is what stops
       // a Qwen key being sent to Google and a Google key being overwritten.
-      expect(SecureVault.looksLikeGeminiKey('sk-FAKEKEYFORTESTSONLY00'), isFalse);
+      expect(
+        SecureVault.looksLikeGeminiKey('sk-FAKEKEYFORTESTSONLY00'),
+        isFalse,
+      );
       expect(SecureVault.looksLikeGeminiKey('AIza-too-short'), isFalse);
       expect(SecureVault.looksLikeGeminiKey(''), isFalse);
     });
@@ -428,10 +556,10 @@ void main() {
     // extractor types it "income" and it inflated earnings by the whole
     // bill every month. These pin the rule that fixes it.
     bool isRefund(String d) => RegExp(
-          r'refund|reversal|reversed|cashback|cash back|chargeback|charge back|'
-          r'goods return|returned|credit adjustment|waiver|dispute',
-          caseSensitive: false,
-        ).hasMatch(d);
+      r'refund|reversal|reversed|cashback|cash back|chargeback|charge back|'
+      r'goods return|returned|credit adjustment|waiver|dispute',
+      caseSensitive: false,
+    ).hasMatch(d);
 
     test('a repayment is not treated as a refund', () {
       for (final d in [
@@ -474,31 +602,36 @@ void main() {
       String? category,
       String? txnClass,
       String description = 'CREDIT',
-    }) =>
-        Transaction(
-          id: 'x',
-          accountId: 'a',
-          amountSource: 18000,
-          amountBase: 18000,
-          currencyCode: 'AED',
-          description: description,
-          type: type,
-          status: 'cleared',
-          transactionDate: DateTime(2026, 8, 25),
-          isRecurring: false,
-          createdAt: DateTime(2026, 8, 25),
-          categoryId: category,
-          txnClass: txnClass,
-        );
+    }) => Transaction(
+      id: 'x',
+      accountId: 'a',
+      amountSource: 18000,
+      amountBase: 18000,
+      currencyCode: 'AED',
+      description: description,
+      type: type,
+      status: 'cleared',
+      transactionDate: DateTime(2026, 8, 25),
+      isRecurring: false,
+      createdAt: DateTime(2026, 8, 25),
+      categoryId: category,
+      txnClass: txnClass,
+    );
 
     test('a salary credit is recognised as external income', () {
-      expect(AppRepository.isExternalIncome(tx(category: 'cat_salary')), isTrue);
+      expect(
+        AppRepository.isExternalIncome(tx(category: 'cat_salary')),
+        isTrue,
+      );
       expect(AppRepository.isExternalIncome(tx(txnClass: 'income')), isTrue);
       expect(
-          AppRepository.isExternalIncome(tx(description: 'SALARY AUG 2026')),
-          isTrue);
-      expect(AppRepository.isExternalIncome(tx(description: 'PAYROLL CREDIT')),
-          isTrue);
+        AppRepository.isExternalIncome(tx(description: 'SALARY AUG 2026')),
+        isTrue,
+      );
+      expect(
+        AppRepository.isExternalIncome(tx(description: 'PAYROLL CREDIT')),
+        isTrue,
+      );
     });
 
     test('an ordinary credit is still matchable', () {
@@ -512,7 +645,8 @@ void main() {
     test('an expense is never external income', () {
       expect(
         AppRepository.isExternalIncome(
-            tx(type: 'expense', description: 'SALARY ADVANCE RECOVERY')),
+          tx(type: 'expense', description: 'SALARY ADVANCE RECOVERY'),
+        ),
         isFalse,
       );
     });
@@ -548,18 +682,26 @@ Available balance 22,859.15
 """;
 
     test('recognises a card statement', () {
-      expect(StatementKindDetector.detect(cardStatement),
-          StatementKind.creditCard);
+      expect(
+        StatementKindDetector.detect(cardStatement),
+        StatementKind.creditCard,
+      );
     });
 
     test('recognises a current-account statement', () {
       expect(StatementKindDetector.detect(bankStatement), StatementKind.bank);
     });
 
-    test('an IBAN quoted for payment does not turn a card statement into a bank one', () {
-      const withIban = '$cardStatement\nPay to IBAN AE12 3456 7890 1234';
-      expect(StatementKindDetector.detect(withIban), StatementKind.creditCard);
-    });
+    test(
+      'an IBAN quoted for payment does not turn a card statement into a bank one',
+      () {
+        const withIban = '$cardStatement\nPay to IBAN AE12 3456 7890 1234';
+        expect(
+          StatementKindDetector.detect(withIban),
+          StatementKind.creditCard,
+        );
+      },
+    );
 
     test('says nothing when the document says nothing', () {
       // Better to leave an import where it is than move it on a guess.
@@ -576,7 +718,9 @@ Date Description Amount
 02-08-2026 Another entry 250.00
 """;
       expect(
-          StatementKindDetector.detect(almost), isNot(StatementKind.creditCard));
+        StatementKindDetector.detect(almost),
+        isNot(StatementKind.creditCard),
+      );
     });
   });
 
@@ -586,7 +730,8 @@ Date Description Amount
     // unless it is recognised.
     test('money going into a pot', () {
       final m = SavingsSpace.detect(
-          'Sirohi Sachin Gyanendra Singh Sirohi to Fixed Saving Space');
+        'Sirohi Sachin Gyanendra Singh Sirohi to Fixed Saving Space',
+      );
       expect(m, isNotNull);
       expect(m!.pot, 'Fixed Saving Space');
       expect(m.intoPot, isTrue);
@@ -594,7 +739,8 @@ Date Description Amount
 
     test('money coming back out of a pot', () {
       final m = SavingsSpace.detect(
-          'Fixed Saving Space to Sirohi Sachin Gyanendra Singh Sirohi');
+        'Fixed Saving Space to Sirohi Sachin Gyanendra Singh Sirohi',
+      );
       expect(m, isNotNull);
       expect(m!.pot, 'Fixed Saving Space');
       expect(m.intoPot, isFalse);
@@ -609,8 +755,10 @@ Date Description Amount
     test('interest stays income and is never a transfer', () {
       // "Interest applied from Fixed Saving Space" names a pot but is money
       // genuinely earned — folding it into a transfer would erase it.
-      expect(SavingsSpace.detect('Interest applied from Fixed Saving Space'),
-          isNull);
+      expect(
+        SavingsSpace.detect('Interest applied from Fixed Saving Space'),
+        isNull,
+      );
       expect(SavingsSpace.detect('Interest applied from Saving'), isNull);
       expect(SavingsSpace.detect('Profit applied from Saving Space'), isNull);
     });
@@ -641,8 +789,10 @@ Date Description Amount
     });
 
     test('pot accounts are named per bank', () {
-      expect(SavingsSpace.accountName('Wio', 'Fixed Saving Space'),
-          'Wio · Fixed Saving Space');
+      expect(
+        SavingsSpace.accountName('Wio', 'Fixed Saving Space'),
+        'Wio · Fixed Saving Space',
+      );
     });
   });
 }

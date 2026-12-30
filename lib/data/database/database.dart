@@ -90,6 +90,8 @@ class Transactions extends Table {
   // Set when an imported EMI / loan instalment has been applied against a
   // Liabilities row, so re-syncs never reduce the outstanding twice.
   TextColumn get liabilityId => text().nullable()();
+  // Verified principal portion in the transaction currency; null means unknown.
+  RealColumn get loanPrincipal => real().nullable()();
   DateTimeColumn get transactionDate => dateTime()();
   TextColumn get sourceStatementId => text().nullable()(); // Link to parsed statement
   BoolColumn get isRecurring => boolean().withDefault(const Constant(false))();
@@ -217,6 +219,37 @@ class StatementQueue extends Table {
 // ═══════════════════════════════════════════════════════════════════════════
 // APP_SETTINGS TABLE (User Preferences)
 // ═══════════════════════════════════════════════════════════════════════════
+/// Durable, independent inbox queue. UID identity includes folder and UIDVALIDITY.
+class FinanceMailJobs extends Table {
+  TextColumn get id => text()();
+  TextColumn get mailbox => text()();
+  TextColumn get folder => text()();
+  IntColumn get epoch => integer()();
+  IntColumn get uid => integer()();
+  TextColumn get subject => text().withDefault(const Constant('Awaiting email download'))();
+  TextColumn get sender => text().withDefault(const Constant(''))();
+  TextColumn get messageId => text().nullable()();
+  DateTimeColumn get receivedAt => dateTime().nullable()();
+  TextColumn get status => text().withDefault(const Constant('pending'))();
+  IntColumn get attempts => integer().withDefault(const Constant(0))();
+  DateTimeColumn get retryAt => dateTime().nullable()();
+  TextColumn get error => text().nullable()();
+  TextColumn get observations => text().nullable()();
+  @override Set<Column> get primaryKey => {id};
+}
+
+/// Obligations are deliberately separate from posted ledger transactions.
+class FinanceObligations extends Table {
+  TextColumn get id => text()();
+  TextColumn get identity => text()();
+  TextColumn get payload => text()();
+  TextColumn get status => text()();
+  DateTimeColumn get observedAt => dateTime()();
+  BoolColumn get userEdited => boolean().withDefault(const Constant(false))();
+  TextColumn get transactionId => text().nullable()();
+  @override Set<Column> get primaryKey => {id};
+}
+
 class AppSettings extends Table {
   TextColumn get key => text()();
   TextColumn get value => text()();
@@ -458,6 +491,8 @@ class CoachReports extends Table {
   SuggestedMatches,
   TransferPatterns,
   CoachReports,
+  FinanceMailJobs,
+  FinanceObligations,
 ])
 class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(_openConnection());
@@ -466,7 +501,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 10;
+  int get schemaVersion => 12;
 
   /// Flush WAL into the main sqlite file so a file copy is consistent.
   Future<void> checkpointWal() async {
@@ -528,6 +563,13 @@ class AppDatabase extends _$AppDatabase {
         await m.addColumn(transactions, transactions.txnClass);
         await m.addColumn(transactions, transactions.liabilityId);
         await _seedFeeCategory();
+      }
+      if (from < 12) {
+        await m.createTable(financeMailJobs);
+        await m.createTable(financeObligations);
+      }
+      if (from < 11) {
+        await m.addColumn(transactions, transactions.loanPrincipal);
       }
     },
     beforeOpen: (details) async {

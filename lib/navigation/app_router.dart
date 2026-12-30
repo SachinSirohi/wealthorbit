@@ -1,3 +1,5 @@
+import '../data/services/notification_service.dart';
+import '../features/finance_inbox/screens/finance_inbox_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../features/dashboard/screens/home_screen.dart';
@@ -32,6 +34,7 @@ class AppRoutes {
   static const String accounts = '/accounts';
   static const String assets = '/assets';
   static const String coach = '/coach';
+  static const String financeInbox = '/finance-inbox';
   
   // Sub-routes
   static const String propertyDetail = '/real-estate/:id';
@@ -48,7 +51,8 @@ class AppRouter {
   static final _shellNavigatorKey = GlobalKey<NavigatorState>();
 
   /// Build the app router. Starts on onboarding when it has not been completed.
-  static GoRouter createRouter({bool onboardingComplete = true}) => GoRouter(
+  static GoRouter createRouter({bool onboardingComplete = true}) {
+    final router = GoRouter(
     navigatorKey: _rootNavigatorKey,
     initialLocation: onboardingComplete ? AppRoutes.home : AppRoutes.onboarding,
     debugLogDiagnostics: true,
@@ -63,6 +67,7 @@ class AppRouter {
         navigatorKey: _shellNavigatorKey,
         builder: (context, state, child) => MainShell(child: child),
         routes: [
+          GoRoute(path: AppRoutes.financeInbox, builder: (context, state) => const FinanceInboxScreen()),
           GoRoute(
             path: AppRoutes.home,
             pageBuilder: (context, state) => _buildPageWithAnimation(
@@ -158,6 +163,15 @@ class AppRouter {
       ),
     ],
   );
+    NotificationService.onFinanceInboxOpen = () {
+      if (onboardingComplete) router.go(AppRoutes.financeInbox);
+    };
+    if (onboardingComplete && NotificationService.pendingFinanceInbox) {
+      NotificationService.pendingFinanceInbox = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) => router.go(AppRoutes.financeInbox));
+    }
+    return router;
+  }
 
   /// iOS-style page transition
   static CustomTransitionPage _buildPageWithAnimation(
